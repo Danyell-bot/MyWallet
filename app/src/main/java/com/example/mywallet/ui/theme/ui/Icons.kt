@@ -16,6 +16,8 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.sp
 
 private class Ic(val paths: List<String>, val dots: List<Triple<Float, Float, Float>> = emptyList(), val rects: List<FloatArray> = emptyList())
@@ -99,6 +101,8 @@ private fun aliasFor(kind: String): String = if (MwStyle.cur.id != "cat") kind e
     "home" -> "cat"; "wallet" -> "cat"; "heart" -> "paw"; "utensils" -> "fish"; "gift" -> "paw"; "target" -> "paw"; else -> kind
 }
 
+private val ICON_DESC = mapOf("back" to "Back", "close" to "Close", "help" to "Help")
+
 /** the pixel theme draws every icon on a tiny 20 x 20 grid and blows it up with hard edges */
 private fun pixelIcon(ic: Ic): androidx.compose.ui.graphics.ImageBitmap {
     val n = 20
@@ -119,13 +123,15 @@ private fun pixelIcon(ic: Ic): androidx.compose.ui.graphics.ImageBitmap {
 }
 
 @Composable
-fun MwIcon(kind: String, tint: Color, size: Dp = 22.dp, modifier: Modifier = Modifier, weight: Float = 1.7f) {
+fun MwIcon(kind: String, tint: Color, size: Dp = 22.dp, modifier: Modifier = Modifier, weight: Float = 1.7f, desc: String? = ICON_DESC[kind]) {
+    // `desc` is what a screen reader says when the icon stands alone on a button
+    val box = (if (desc == null) modifier else modifier.semantics { contentDescription = desc }).size(size)
     val id = MwStyle.cur.id
     val key = aliasFor(kind)
     val ic = ICONS[key] ?: return
     if (id == "pixel") {
         val bmp = remember(key) { pixelIcon(ic) }
-        Canvas(modifier.size(size)) {
+        Canvas(box) {
             drawImage(bmp, dstSize = androidx.compose.ui.unit.IntSize(this.size.width.toInt(), this.size.height.toInt()),
                 filterQuality = androidx.compose.ui.graphics.FilterQuality.None, colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(tint))
         }
@@ -135,7 +141,7 @@ fun MwIcon(kind: String, tint: Color, size: Dp = 22.dp, modifier: Modifier = Mod
     // each theme has its own line style: sharp for Phantom and Terminal, chunky for Cozy cat, hairline for Minimal
     val w = when (id) { "phantom" -> weight * 1.3f; "cat" -> weight * 1.2f; "terminal" -> weight * 0.95f; "minimal" -> weight * 0.85f; else -> weight }
     val sharp = id == "phantom" || id == "terminal"
-    Canvas(modifier.size(size)) {
+    Canvas(box) {
         val u = this.size.width / 24f
         scale(u, u, pivot = Offset.Zero) {
             val st = if (sharp) Stroke(w, cap = StrokeCap.Butt, join = StrokeJoin.Miter, miter = 6f) else Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -186,7 +192,7 @@ private val GLYPHS: Map<String, String> = buildMap {
 fun GlyphIcon(glyph: String, tint: Color, size: Dp = 22.dp, modifier: Modifier = Modifier) {
     val key = GLYPHS[glyph.replace("\uFE0F", "").trim()]
     if (key != null) MwIcon(key, tint, size, modifier)
-    else androidx.compose.material3.Text(glyph.ifBlank { "\u2022" }, modifier, fontSize = (size.value * 0.82f).sp)
+    else Text(glyph.ifBlank { "\u2022" }, modifier, color = tint, fontSize = (size.value * 0.82f).sp)
 }
 
 /** every line icon name (developer gallery) */

@@ -63,8 +63,19 @@ fun todayStr(): String {
 
 fun todayDn(): Long = dn(todayStr())
 
+/** the day (phone time zone) a timestamp falls on */
+fun dayOfMs(ms: Long): Long = Math.floorDiv(ms + java.util.TimeZone.getDefault().getOffset(ms), 86_400_000L)
+
+/** "2026-01" moved by k months */
+fun ymAdd(ym: String, k: Int): String {
+    val (y, m, _) = civilFromDays(dnOf(ym.take(4).toLong(), ym.drop(5).take(2).toLong() - 1 + k, 1))
+    return String.format(Locale.US, "%04d-%02d", y, m)
+}
+
 /* ---------- money text ---------- */
+/** "Hide amounts" is applied here, so every screen that shows money obeys it */
 fun AppState.moneyParts(n: Double, signed: Boolean = false): Pair<String, String> {
+    if (settings.hide) return "\u2022\u2022\u2022\u2022" to ""
     val dec = settings.dec.coerceIn(0, 4)
     val scaled = Math.round(abs(n) * Math.pow(10.0, dec.toDouble()))
     val whole = scaled / Math.pow(10.0, dec.toDouble()).toLong()
@@ -79,6 +90,9 @@ fun AppState.moneyParts(n: Double, signed: Boolean = false): Pair<String, String
 }
 
 fun AppState.money(n: Double, signed: Boolean = false): String = moneyParts(n, signed).let { it.first + it.second }
+
+/** the same data with real amounts, for files you export and the number you are typing */
+fun AppState.unmasked(): AppState = if (settings.hide) copy(settings = settings.copy(hide = false)) else this
 
 /** which Today-page sections are shown (all on unless switched off in Display) */
 fun AppState.homeOn(k: String): Boolean = (settings.home?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.content != "false"
@@ -113,9 +127,13 @@ fun AppState.series(a: Account, endDn: Long): Series {
     val out = ArrayList<Double>()
     var d = start
     while (d <= endDn) {
-        var chk: Double? = null
-        by[d]?.sortedBy { it.ts }?.forEach { e -> if (e.check) chk = e.delta else bal += e.delta }
-        if (chk != null) bal = chk!!
+        // a balance check sets the balance; after it, only what you logged later that same day still counts
+        // (something you fill in days later was already part of the balance the bank showed)
+        var checked = false
+        by[d]?.sortedBy { it.ts }?.forEach { e ->
+            if (e.check) { bal = e.delta; checked = true }
+            else if (!checked || dayOfMs(e.ts.toLong()) == d) bal += e.delta
+        }
         out.add(bal)
         d++
     }
@@ -131,7 +149,7 @@ class Period(val start: Long, val end: Long)
 fun bankPeriod(cfg: BankCfg, t: Long): Period {
     val (y, m, d) = civilFromDays(t)
     val m0 = m - 1
-    if (cfg.period == "cycle") {
+    if (cfg.period == "cycle" || cfg.period == "custom") {   // "custom" was saved by versions up to 1.3.2
         val s = cfg.startDay.coerceIn(1, 28).toLong()
         var sy = y; var sm = m0
         if (d < s) { sm--; if (sm < 0) { sm = 11; sy-- } }
@@ -215,6 +233,20 @@ fun AppState.payDates(t: Long): PayDates? {
 
 fun AppState.spendAccts() = accounts.filter { a -> a.kind != "bank" && !a.ignored && goals.none { it.acct == a.id } }
 
+/**
+ * Bills and your own debts that must be paid from spending money before `until`. They are not free to spend.
+ * Bills paid from a bank account are left out, because that money is not in the spending pool.
+ */
+fun AppState.reservedBefore(until: Long): Double {
+    val t = todayDn()
+    val ids = spendAccts().map { it.id }.toSet()
+    val b = bills.filter { (it.acct in ids || acc(it.acct) == null) && billDue(it, t).dn < until }.sumOf { it.amount }
+    return b + debts.filter { !it.paid && !it.theyOweMe && it.due.isNotEmpty() && dn(it.due) < until }.sumOf { it.left() }
+}
+
+/** records that paid a bill or a debt: that money was already set aside, so it is not "spent today" */
+fun AppState.linkedRecs(): Set<String> = memo().linked
+
 class Allowance(val days: Long, val per: Double, val spent: Double, val left: Double)
 
 fun AppState.allowanceInfo(): Allowance? {
@@ -222,9 +254,9 @@ fun AppState.allowanceInfo(): Allowance? {
     val pd = payDates(t) ?: return null
     val days = max(1L, pd.next - t)
     val ids = spendAccts().map { it.id }
-    val pool = max(0.0, spendAccts().sumOf { balBase(it) }) * (1 - min(90.0, settings.holdPct) / 100)
+    val pool = max(0.0, spendAccts().sumOf { balBase(it) } - reservedBefore(pd.next)) * (1 - min(90.0, settings.holdPct) / 100)
     val today = todayStr()
-    val spent = recs.filter { it.type == "expense" && it.date == today && it.acct in ids }.sumOf { it.amount * rateOf(it.acct) }
+    val spent = recs.filter { it.type == "expense" && it.date == today && it.acct in ids && it.id !in linkedRecs() }.sumOf { it.amount * rateOf(it.acct) }
     val per = (pool + spent) / days
     return Allowance(days, per, spent, per - spent)
 }
@@ -246,7 +278,9 @@ fun AppState.safeToday(): Safe {
         val dim = daysInMonth(y, m - 1)
         c.add(max(0.0, left / (dim - d + 1)) to "your budgets")
     }
-    c.add(max(0.0, spendAccts().sumOf { balBase(it) }) to "cash on hand")
+    val (y, m, _) = civilFromDays(todayDn())
+    val kept = reservedBefore(payDates(todayDn())?.next ?: dnOf(y, m, 1))
+    c.add(max(0.0, spendAccts().sumOf { balBase(it) } - kept) to (if (kept > 0) "cash left after bills" else "cash on hand"))
     return c.minByOrNull { it.first }!!.let { Safe(it.first, it.second) }
 }
 
@@ -259,15 +293,36 @@ fun Debt.left(): Double = if (paid) 0.0 else (amount - paidSoFar()).coerceAtLeas
 
 class BillDue(val dn: Long, val key: String)
 
+private val MONTH_RX = Regex("\\d{4}-(0[1-9]|1[0-2])")
+
+/** the oldest month still to pay, looking back one month so a missed bill does not disappear on the 1st */
 fun billDue(b: Bill, t: Long): BillDue {
-    val (y0, m, _) = civilFromDays(t)
-    var y = y0; var m0 = m - 1
-    for (i in 0 until 24) {
-        val key = String.format(Locale.US, "%04d-%02d", y, m0 + 1)
-        if (key !in b.paid) return BillDue(paydayOf(y, m0, b.day), key)
-        m0++; if (m0 > 11) { m0 = 0; y++ }
+    fun due(key: String) = paydayOf(key.take(4).toLong(), key.drop(5).toLong() - 1, b.day)
+    val now = fromDn(t).take(7)
+    val lastPaid = b.paid.filter { MONTH_RX.matches(it) }.maxOrNull()
+    val dated = b.since.length == 10 && MONTH_RX.matches(b.since.take(7))
+    val first = when {
+        dated -> b.since.take(7).let { if (due(it) < dn(b.since)) ymAdd(it, 1) else it }
+        lastPaid != null -> minOf(ymAdd(lastPaid, 1), now)
+        else -> now
     }
-    return BillDue(t, "")
+    var key = maxOf(first, ymAdd(now, -1))
+    while (key in b.paid) key = ymAdd(key, 1)
+    return BillDue(due(key), key)
+}
+
+/* ---------- recurring ---------- */
+/** does this recurring record fall on day d? */
+fun recurDue(r: kotlinx.serialization.json.JsonObject, d: Long): Boolean {
+    fun s(k: String) = (r[k] as? kotlinx.serialization.json.JsonPrimitive)?.content
+    fun n(k: String, def: Long) = s(k)?.toDoubleOrNull()?.toLong() ?: def
+    val (y, m, day) = civilFromDays(d)
+    val dim = daysInMonth(y, m - 1)
+    return when (s("freq")) {
+        "weekly" -> Math.floorMod(d + 4, 7L) == n("wd", 1)
+        "twice" -> day == minOf(n("d1", 1), dim) || day == minOf(n("d2", 15), dim)
+        else -> day == minOf(n("d1", 1), dim)
+    }
 }
 
 fun dueText(d: Long): String {
@@ -422,7 +477,7 @@ fun AppState.earnedBadges(): Set<String> {
     if (n >= 1) e.add("first"); if (n >= 25) e.add("rec25"); if (n >= 100) e.add("rec100")
     if (ls >= 3) e.add("streak3"); if (ls >= 7) e.add("streak7"); if (ls >= 30) e.add("streak30")
     if (ls >= 100) e.add("streak100"); if (ls >= 365) e.add("streak365")
-    if (n >= 1 && accounts.sumOf { balBase(it) } >= 1000) e.add("save1k")
+    if (n >= 1 && accounts.filter { !it.ignored }.sumOf { balBase(it) } >= 1000) e.add("save1k")
     if (goals.any { it.target > 0 && goalSavedAmt(it) >= it.target }) e.add("goal")
     val (y, m, _) = civilFromDays(todayDn())
     val (py, pm, _) = civilFromDays(dnOf(y, m - 2, 1))
@@ -525,6 +580,7 @@ class Memo(val s: AppState) {
     val logged: Set<Long> by lazy { s.loggedDaysRaw() }
     val streak: Int by lazy { s.streakRaw() }
     val best: Int by lazy { s.bestStreakRaw() }
+    val linked: Set<String> by lazy { (s.bills.flatMap { it.paidBy.values } + s.debts.flatMap { d -> d.pays.map { it.rec } }).toSet() }
     val bal = HashMap<String, Double>()
     val bank = HashMap<String, BankInfo?>()
 }

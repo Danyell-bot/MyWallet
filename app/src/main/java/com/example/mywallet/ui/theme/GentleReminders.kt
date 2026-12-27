@@ -30,8 +30,6 @@ object GentleReminders {
     private const val FROM_H = 9
     private const val TO_H = 21
 
-    fun enabled(ctx: Context): Boolean = Store(ctx).also { it.load() }.settingStr("remind") == "true"
-
     private fun pending(ctx: Context, create: Boolean): PendingIntent? {
         val i = Intent(ctx, GentleReceiver::class.java).setAction(ACTION)
         val flags = PendingIntent.FLAG_IMMUTABLE or (if (create) PendingIntent.FLAG_UPDATE_CURRENT else PendingIntent.FLAG_NO_CREATE)
@@ -50,8 +48,8 @@ object GentleReminders {
     }
 
     /** make sure one alarm is waiting (does nothing if there already is one) */
-    fun ensure(ctx: Context) {
-        if (!enabled(ctx)) { cancel(ctx); return }
+    fun ensure(ctx: Context, on: Boolean) {
+        if (!on) { cancel(ctx); return }
         if (pending(ctx, false) == null) schedule(ctx)
     }
 
@@ -84,8 +82,8 @@ object GentleReminders {
         }
     }
 
-    /** what to say right now. Never includes amounts. */
-    fun message(s: AppState?, rnd: Random = Random()): Pair<String, String> {
+    /** what to say right now. Never includes amounts, and with the app lock on (`discreet`) no names either. */
+    fun message(s: AppState?, discreet: Boolean = false, rnd: Random = Random()): Pair<String, String> {
         val generic = listOf(
             "Quick check" to "Spent anything today? Log it before you forget.",
             "Keep your flame lit" to "A tiny record a day keeps your streak going.",
@@ -96,14 +94,14 @@ object GentleReminders {
         val picks = ArrayList<Pair<String, String>>()
         val t = todayDn()
         s.bills.map { it to billDue(it, t).dn }.filter { it.second - t <= 2 }.minByOrNull { it.second }?.let { (b, d) ->
-            picks.add("Bill coming up" to (b.name + (if (d < t) " is overdue." else if (d == t) " is due today." else if (d == t + 1) " is due tomorrow." else " is due in 2 days.")))
+            picks.add("Bill coming up" to ((if (discreet) "A bill" else b.name) + (if (d < t) " is overdue." else if (d == t) " is due today." else if (d == t + 1) " is due tomorrow." else " is due in 2 days.")))
         }
         s.debts.filter { !it.paid && it.due.isNotEmpty() && dn(it.due) - t <= 2 }.minByOrNull { dn(it.due) }?.let { d ->
-            picks.add("Debt reminder" to (if (d.theyOweMe) d.who + " owes you and it is nearly due." else "You owe " + d.who + " and it is nearly due."))
+            picks.add("Debt reminder" to (if (discreet) "A debt is nearly due." else if (d.theyOweMe) d.who + " owes you and it is nearly due." else "You owe " + d.who + " and it is nearly due."))
         }
         s.accounts.firstOrNull { it.kind == "bank" && !it.ignored && it.bank != null }?.let { a ->
             val bi = s.bankCalc(a)
-            if (bi != null && bi.verdict == "add") picks.add("Stay fee-safe" to (a.name + " needs a top-up to avoid a fee."))
+            if (bi != null && bi.verdict == "add") picks.add("Stay fee-safe" to ((if (discreet) "A bank account" else a.name) + " needs a top-up to avoid a fee."))
         }
         val st = s.streak()
         if (st > 0 && !s.loggedDays().contains(t)) picks.add("Do not lose your streak" to ("You are on a $st-day streak. Log something today to keep it."))
@@ -117,7 +115,9 @@ object GentleReminders {
         val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, NativeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val b = if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(ctx, CHANNEL) else @Suppress("DEPRECATION") android.app.Notification.Builder(ctx)
         if (Build.VERSION.SDK_INT < 26) b.setSound(android.net.Uri.parse("android.resource://" + ctx.packageName + "/" + R.raw.mw_chime)).setDefaults(android.app.Notification.DEFAULT_VIBRATE)
-        val n = b.setSmallIcon(android.R.drawable.stat_notify_more).setContentTitle(title).setContentText(text).setContentIntent(open).setAutoCancel(true).build()
+        val n = b.setSmallIcon(R.drawable.ic_stat_ipon).setContentTitle(title).setContentText(text).setContentIntent(open).setAutoCancel(true)
+            // on a locked phone only "MyWallet" shows, not what it is about
+            .setVisibility(android.app.Notification.VISIBILITY_PRIVATE).build()
         (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(4711, n)
     }
 }
@@ -125,10 +125,10 @@ object GentleReminders {
 class GentleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val ctx = context.applicationContext
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) { GentleReminders.ensure(ctx); return }
         val store = Store(ctx).also { it.load() }
-        if (store.settingStr("remind") != "true") return
-        val (title, text) = GentleReminders.message(store.state)
+        val on = store.settingStr("remind") == "true"
+        if (!on || intent.action == Intent.ACTION_BOOT_COMPLETED) { GentleReminders.ensure(ctx, on); return }
+        val (title, text) = GentleReminders.message(store.state, store.lockOn())
         GentleReminders.show(ctx, title, text)
         GentleReminders.schedule(ctx)
     }

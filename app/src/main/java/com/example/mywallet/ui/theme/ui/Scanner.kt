@@ -5,7 +5,14 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /** what the scanner could read from a receipt (hadText = it saw some words, even if no total) */
 class ScanResult(val total: Double?, val merchant: String?, val hadText: Boolean = true, val error: String? = null)
@@ -26,24 +33,41 @@ private fun plainIn(line: String): List<Double> =
     PLAIN.findAll(line).mapNotNull { it.groupValues[1].replace(",", "").toDoubleOrNull() }.filter { it in 1.0..999999.0 }.toList()
 
 private val KEYS = listOf("grand total", "total due", "amount due", "balance due", "to pay", "total", "amount", "you paid", "paid", "sent", "payable")
-private val SKIP = listOf("subtotal", "sub total", "vatable", "change", "vat ", "service charge", "charge", "fee", "reference", "ref no", "ref.", "account", "mobile", "number")
+/** these say what the bill came to; the other keys may also be the cash that was handed over */
+private val STRONG = listOf("total", "due", "to pay", "payable")
+private val SKIP = listOf("tender", "subtotal", "sub total", "vatable", "change", "vat ", "service charge", "charge", "fee", "reference", "ref no", "ref.", "account", "mobile", "number")
+
+/** a bit of text and where it sits on the photo */
+internal class Piece(val text: String, val left: Int, val top: Int, val bottom: Int)
+
+/** the reader returns the labels and the prices of a receipt as two separate columns: put each price back on the row of its label */
+internal fun rowsOf(pieces: List<Piece>): String {
+    val rows = ArrayList<MutableList<Piece>>()
+    for (p in pieces.sortedBy { it.top + it.bottom }) {
+        val last = rows.lastOrNull()?.last()
+        if (last != null && (p.top + p.bottom) / 2 < last.bottom - (last.bottom - last.top) / 4) rows.last().add(p) else rows.add(mutableListOf(p))
+    }
+    return rows.joinToString("\n") { r -> r.sortedBy { it.left }.joinToString(" ") { it.text } }
+}
 
 /** pure text rules: prefer the number on a "total" or "amount" line, otherwise the biggest amount on the receipt */
 fun parseReceipt(text: String): ScanResult {
     val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
     val cands = ArrayList<Double>()
+    val strong = ArrayList<Double>()
     lines.forEachIndexed { i, l ->
         val lo = l.lowercase()
         if (KEYS.any { lo.contains(it) } && SKIP.none { lo.contains(it) }) {
             var here = decimalsIn(l) + currencyIn(l)
             if (here.isEmpty()) here = plainIn(l.replace(Regex("(?i)(grand total|total due|amount due|balance due|to pay|total|amount|you paid|paid|sent|payable)"), " "))
             if (here.isEmpty()) lines.getOrNull(i + 1)?.let { n -> here = decimalsIn(n) + currencyIn(n) + (if (n.length < 14) plainIn(n) else emptyList()) }
-            cands.addAll(here.filter { it > 0.0 })
+            (if (STRONG.any { lo.contains(it) }) strong else cands).addAll(here.filter { it > 0.0 })
         }
     }
     val decimals = lines.flatMap { decimalsIn(it) }.filter { it > 0.0 }
     val currency = lines.flatMap { currencyIn(it) }.filter { it > 0.0 }
     val total = when {
+        strong.isNotEmpty() -> strong.maxOrNull()
         cands.isNotEmpty() -> cands.maxOrNull()
         decimals.isNotEmpty() -> decimals.maxOrNull()
         currency.isNotEmpty() -> currency.maxOrNull()
@@ -54,30 +78,28 @@ fun parseReceipt(text: String): ScanResult {
 }
 
 /** reads the receipt photo on the phone (no internet needed) and reports what it found */
-fun scanReceipt(dataUrl: String, onDone: (ScanResult?) -> Unit) {
-    fun fail(e: Throwable) = onDone(ScanResult(null, null, false, (e.message ?: e.javaClass.simpleName).take(60)))
+suspend fun scanReceipt(dataUrl: String): ScanResult = withContext(Dispatchers.Default) {
+    val client = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     try {
         val bytes = Base64.decode(dataUrl.substringAfter("base64,"), Base64.DEFAULT)
-        val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
-        var bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return onDone(ScanResult(null, null, false, "picture could not be decoded"))
+        var bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@withContext ScanResult(null, null, false, "picture could not be decoded")
         // small pictures read better when enlarged first
         val shortSide = minOf(bmp.width, bmp.height)
-        if (shortSide < 900) {
-            val k = 1000f / shortSide
-            bmp = Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt(), (bmp.height * k).toInt(), true)
+        if (shortSide < 900) bmp = bmp.scaled(1000f / shortSide)
+        val text = try { client.read(bmp) } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            client.read(bmp.scaled(1400f / maxOf(bmp.width, bmp.height)))    // some phones fail on very tall images: once more, smaller
         }
-        val client = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        fun run(b: Bitmap, retry: Boolean) {
-            client.process(InputImage.fromBitmap(b, 0))
-                .addOnSuccessListener { t -> onDone(parseReceipt(t.text)) }
-                .addOnFailureListener { e ->
-                    // one more try on a smaller copy (some phones fail on very tall images)
-                    if (retry) try {
-                        val k = 1400f / maxOf(b.width, b.height)
-                        run(Bitmap.createScaledBitmap(b, (b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1), true), false)
-                    } catch (x: Throwable) { fail(x) } else fail(e)
-                }
-        }
-        run(bmp, true)
-    } catch (e: Throwable) { fail(e) }
+        parseReceipt(text)
+    } catch (e: CancellationException) { throw e
+    } catch (e: Throwable) { ScanResult(null, null, false, (e.message ?: e.javaClass.simpleName).take(60))
+    } finally { client.close() }
+}
+
+private fun Bitmap.scaled(k: Float) = Bitmap.createScaledBitmap(this, (width * k).toInt().coerceAtLeast(1), (height * k).toInt().coerceAtLeast(1), true)
+
+private suspend fun TextRecognizer.read(b: Bitmap): String = suspendCancellableCoroutine { c ->
+    process(InputImage.fromBitmap(b, 0)).addOnSuccessListener { t ->
+        c.resume(rowsOf(t.textBlocks.flatMap { it.lines }.map { l -> l.boundingBox.let { Piece(l.text, it?.left ?: 0, it?.top ?: 0, it?.bottom ?: 0) } }))
+    }.addOnFailureListener { c.resumeWithException(it) }
 }

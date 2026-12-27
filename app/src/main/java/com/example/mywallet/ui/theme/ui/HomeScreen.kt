@@ -1,6 +1,5 @@
 package com.example.mywallet.ui
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -25,19 +24,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.snap
@@ -60,7 +49,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,6 +71,7 @@ import com.example.mywallet.data.cat
 import com.example.mywallet.data.dn
 import com.example.mywallet.data.dueText
 import com.example.mywallet.data.flameTier
+import com.example.mywallet.data.goalSavedAmt
 import com.example.mywallet.data.homeOn
 import com.example.mywallet.data.left
 import com.example.mywallet.data.paidSoFar
@@ -98,9 +90,6 @@ import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Locale
 
-private fun soon(ctx: android.content.Context, what: String) =
-    Toast.makeText(ctx, "$what comes in the next stage", Toast.LENGTH_SHORT).show()
-
 @Composable
 fun HomeScreen(s: AppState, store: Store) {
     val ctx = LocalContext.current
@@ -108,9 +97,7 @@ fun HomeScreen(s: AppState, store: Store) {
     LaunchedEffect(s.settings.uiTheme, s.settings.catCoat) { MwStyle.apply(s.settings.uiTheme, s.settings.catCoat) }
     val pager = rememberPagerState(pageCount = { 3 })
     val scope = rememberCoroutineScope()
-    val page = pager.currentPage + pager.currentPageOffsetFraction
-    var hide by remember { mutableStateOf(s.settings.hide) }
-    val haze = rememberHazeState()
+    val page = { pager.currentPage + pager.currentPageOffsetFraction }    // read while drawing, so a swipe does not rebuild the screen
     var sheetOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Rec?>(null) }
     var nameDismissed by remember { mutableStateOf(false) }
@@ -195,13 +182,14 @@ fun HomeScreen(s: AppState, store: Store) {
     var bankId by remember { mutableStateOf<String?>(null) }
     var preset by remember { mutableStateOf<Pair<String, String>?>(null) }
     LaunchedEffect(com.example.mywallet.LaunchBus.add) {
-        if (com.example.mywallet.LaunchBus.add != null) { editing = null; preset = null; sheetOpen = true; com.example.mywallet.LaunchBus.add = null }
+        if (com.example.mywallet.LaunchBus.add != null) { editing = null; preset = (com.example.mywallet.LaunchBus.add ?: "expense") to ""; sheetOpen = true; com.example.mywallet.LaunchBus.add = null }
     }
 
     Box(Modifier.fillMaxSize().background(MW.Bg)) {
-        CompositionLocalProvider(LocalScenePaused provides (screen != null)) { SceneBackground(page, Modifier.hazeSource(haze)) }
-        CompositionLocalProvider(LocalHaze provides haze, LocalScenePaused provides (screen != null)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        SceneBackground(page)
+        CompositionLocalProvider(LocalScenePaused provides (screen != null)) {
+        // covered by another screen: a screen reader should not read through it
+        Column(Modifier.fillMaxSize().statusBarsPadding().then(if (screen != null) Modifier.clearAndSetSemantics { } else Modifier)) {
             Spacer(Modifier.height(10.dp))
             Box(Modifier.padding(horizontal = 22.dp)) { Header(s, { menuKey += 1; go("menu") }, { go("streak") }) }
             Spacer(Modifier.height(20.dp))
@@ -210,10 +198,10 @@ fun HomeScreen(s: AppState, store: Store) {
             HorizontalPager(pager, Modifier.fillMaxSize(), pageSpacing = 0.dp) { p ->
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 150.dp)) {
                     when (p) {
-                        0 -> TodayPage(s, hide, { hide = !hide }, { receiptsOnly = false; go("search") }, onBackup = { go("backup") }, onOpen = { openRoute(it) }, onRange = { rg -> com.example.mywallet.LaunchBus.range = rg; receiptsOnly = false; go("search") }, store = store) { r -> editing = r; sheetOpen = true }
-                        1 -> MoneyPage(s, hide, onOpen = { id -> val a = s.acc(id); if (a?.kind == "bank") { bankId = id; go("bank") } }, onHold = { id -> acctSel = id },
+                        0 -> TodayPage(s, { store.updateSettings(mapOf("hide" to JsonPrimitive(!s.settings.hide))) }, { receiptsOnly = false; go("search") }, onBackup = { go("backup") }, onOpen = { openRoute(it) }, onRange = { rg -> com.example.mywallet.LaunchBus.range = rg; receiptsOnly = false; go("search") }, store = store) { r -> editing = r; sheetOpen = true }
+                        1 -> MoneyPage(s, onOpen = { id -> val a = s.acc(id); if (a?.kind == "bank") { bankId = id; go("bank") } }, onHold = { id -> acctSel = id },
                             onEdit = { id -> acctEdit = id }, onDelete = { id -> acctDel = id }, onAdd = { addAcct = true })
-                        else -> PlanPage(s, hide) { openRoute(it) }
+                        else -> PlanPage(s) { openRoute(it) }
                     }
                 }
             }
@@ -271,7 +259,7 @@ fun HomeScreen(s: AppState, store: Store) {
             ConfirmDialog("Delete " + a.name + "?", "This also deletes its $n record" + (if (n == 1) "" else "s") + ". Ignore it instead to keep your history.", "Delete", { store.deleteAccount(a.id); acctDel = null }, { acctDel = null })
         }
         s.accounts.firstOrNull { it.id == acctSel }?.let { a -> AccountActions(s, store, a, onBank = { bankId = a.id; go("bank") }, onClose = { acctSel = null }) }
-        if (sheetOpen) CompositionLocalProvider(LocalHaze provides haze) { RecordSheet(s, store, editing, { sheetOpen = false; editing = null; preset = null }, preset?.first, preset?.second) }
+        if (sheetOpen) RecordSheet(s, store, editing, { sheetOpen = false; editing = null; preset = null }, preset?.first, preset?.second)
         FxLayer()
         celebrate?.let { c -> StreakCelebration(c.first, c.second) { celebrate = null } }
         endedPop?.let { e -> StreakEnded(e.first, e.second, onLog = { endedPop = null; editing = null; sheetOpen = true }) { endedPop = null } }
@@ -300,34 +288,35 @@ private fun Header(s: AppState, onMenu: () -> Unit, onStreak: () -> Unit) {
             Text(
                 if (name.isEmpty()) greet else "$greet, $name", maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 4.dp),
-                style = MwTs(color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
+                style = MwTs(color = MW.Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
             )
         }
-        Row(Modifier.height(40.dp).glass(MwCircle).clickable { onStreak() }.padding(start = 9.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.height(40.dp).glass(MwCircle).clickable(onClickLabel = "Open streak") { onStreak() }.padding(start = 9.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             FlameIcon(tier, 32.dp)
             Spacer(Modifier.width(5.dp))
-            Text("$st", style = MwTs(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold))
+            Text("$st", style = MwTs(color = MW.Ink, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold))
         }
-        Box(Modifier.size(40.dp).glass(MwCircle).clickable { onMenu() }, contentAlignment = Alignment.Center) {
-            Text((name.firstOrNull() ?: 'M').uppercase(), style = MwTs(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold))
+        Box(Modifier.size(40.dp).glass(MwCircle).clickable { onMenu() }.clearAndSetSemantics { contentDescription = "Menu"; onClick { onMenu(); true } }, contentAlignment = Alignment.Center) {
+            Text((name.firstOrNull() ?: 'M').uppercase(), style = MwTs(color = MW.Ink, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold))
         }
     }
 }
 
 @Composable
-private fun TabPill(page: Float, onPick: (Int) -> Unit) {
+private fun TabPill(page: () -> Float, onPick: (Int) -> Unit) {
+    val near by remember { androidx.compose.runtime.derivedStateOf { Math.round(page()) } }
     val names = listOf("Today", "Money", "Plan")
     BoxWithConstraints(Modifier.fillMaxWidth().glassDark(MwShape(18.dp)).padding(4.dp)) {
         val w = maxWidth / 3
         Box(
-            Modifier.offset(x = w * page).width(w).height(36.dp).clip(MwShape(14.dp))
-                .background(Color.White.copy(alpha = 0.3f))
+            Modifier.offset { androidx.compose.ui.unit.IntOffset((w.toPx() * page()).toInt(), 0) }.width(w).height(36.dp).clip(MwShape(14.dp))
+                .background(MW.Ink.copy(alpha = if (MwStyle.light) 0.12f else 0.3f))
         )
         Row(Modifier.fillMaxWidth()) {
             names.forEachIndexed { i, n ->
-                val on = Math.abs(page - i) < 0.5f
+                val on = near == i
                 Box(Modifier.weight(1f).height(36.dp).clip(MwShape(14.dp)).clickable { onPick(i) }, contentAlignment = Alignment.Center) {
-                    Text(n, style = MwTs(color = Color.White.copy(alpha = if (on) 1f else 0.9f), fontSize = 13.sp, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.SemiBold))
+                    Text(n, style = MwTs(color = MW.Ink.copy(alpha = if (on) 1f else 0.9f), fontSize = 13.sp, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.SemiBold))
                 }
             }
         }
@@ -340,33 +329,30 @@ private fun Dock(modifier: Modifier, ctx: android.content.Context, onSearch: () 
         modifier.width(240.dp).height(68.dp).glassDark(MwShape(34.dp)).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceAround,
     ) {
-        Box(Modifier.size(50.dp).clip(MwCircle).background(Color.White.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-            MwIcon("home", Color.White, 24.dp)
+        Box(Modifier.size(50.dp).clip(MwCircle).background(MW.Ink.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+            MwIcon("home", MW.Ink, 24.dp)
         }
         Box(
-            Modifier.size(54.dp).clip(MwCircle).background(Brush.linearGradient(listOf(MW.Mint, MW.Accent))).clickable { onAdd() },
+            Modifier.size(54.dp).clip(MwCircle).background(MW.Btn).clickable { onAdd() },
             contentAlignment = Alignment.Center,
-        ) { MwIcon("plus", MW.OnAccent, 28.dp, weight = 2.4f) }
+        ) { MwIcon("plus", MW.OnAccent, 28.dp, weight = 2.4f, desc = "Add a record") }
         Box(Modifier.size(50.dp).clip(MwCircle).clickable { onSearch() }, contentAlignment = Alignment.Center) {
-            MwIcon("search", Color.White.copy(alpha = 0.85f), 24.dp)
+            MwIcon("search", MW.Ink.copy(alpha = 0.85f), 24.dp, desc = "Search")
         }
     }
 }
 
 /* ============================ shared bits ============================ */
 
-private fun AppState.hidden(parts: Pair<String, String>, hide: Boolean) =
-    if (hide) (settings.cur + " •••••") to "" else parts
-
 @Composable
-private fun Row3(icon: String, tint: Color, title: String, sub: String, subColor: Color, amount: String, amountColor: Color = Color.White, onClick: (() -> Unit)? = null) {
+private fun Row3(icon: String, tint: Color, title: String, sub: String, subColor: Color, amount: String, amountColor: Color = MW.Ink, onClick: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable { onClick() } else Modifier).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(36.dp).clip(MwShape(12.dp)).background(tint.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
-            GlyphIcon(icon, Color.White.copy(alpha = 0.92f), 19.dp)
+            GlyphIcon(icon, MW.Ink.copy(alpha = 0.92f), 19.dp)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold))
+            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = MW.Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold))
             Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = subColor, fontSize = 12.sp))
         }
         Text(amount, style = MwTs(color = amountColor, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"))
@@ -374,21 +360,25 @@ private fun Row3(icon: String, tint: Color, title: String, sub: String, subColor
 }
 
 @Composable
-private fun Divider() = Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.09f)))
+private fun Divider() = Box(Modifier.fillMaxWidth().height(1.dp).background(MW.Ink.copy(alpha = 0.09f)))
 
 /* ============================ TODAY ============================ */
 
 private class NeedItem(val icon: String, val tint: Color, val title: String, val sub: String, val subColor: Color, val amount: String, val amountColor: Color, val sortDn: Long, val route: String = "")
 
 @Composable
-private fun TodayPage(s: AppState, hide: Boolean, toggleHide: () -> Unit, onHistory: () -> Unit, onBackup: () -> Unit, onOpen: (String) -> Unit, onRange: (String) -> Unit, store: Store, onEdit: (Rec) -> Unit) {
+private fun TodayPage(s: AppState, toggleHide: () -> Unit, onHistory: () -> Unit, onBackup: () -> Unit, onOpen: (String) -> Unit, onRange: (String) -> Unit, store: Store, onEdit: (Rec) -> Unit) {
+    if (store.saveFailed) {
+        ItemRow("⚠", "Your last change is not saved", "Free up some storage, then tap here", MW.Rose, MW.Danger) { store.retrySave() }
+        Spacer(Modifier.height(12.dp))
+    }
     val nowMs = System.currentTimeMillis()
     val bkAge = if (s.lastBackup > 0) ((nowMs - s.lastBackup) / 86_400_000.0).toInt() else -1
     if (!s.sample && s.recs.size >= 5 && nowMs >= s.backupSnooze && (bkAge < 0 || bkAge >= 14)) {
         Row(Modifier.fillMaxWidth().glass(MwShape(22.dp), tint = MW.Amber).padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             MwIcon("cloud", MW.Amber, 22.dp)
             Spacer(Modifier.width(10.dp))
-            Text(if (bkAge < 0) "Back up your data. You have not made one yet." else "Back up your data. The last one was $bkAge days ago.", Modifier.weight(1f), style = MwTs(color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp))
+            Text(if (bkAge < 0) "Back up your data. You have not made one yet." else "Back up your data. The last one was $bkAge days ago.", Modifier.weight(1f), style = MwTs(color = MW.Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp))
             Box(Modifier.clip(MwShape(99.dp)).background(MW.Accent).clickable { onBackup() }.padding(horizontal = 14.dp, vertical = 8.dp)) { Text("Back up", style = MwTs(color = MW.OnAccent, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)) }
             Box(Modifier.size(36.dp).clip(MwCircle).clickable { store.setTopLive("backupSnooze", JsonPrimitive(System.currentTimeMillis() + 7L * 86_400_000L)) }, contentAlignment = Alignment.Center) { MwIcon("close", MW.Dim, 16.dp, weight = 2f) }
         }
@@ -406,16 +396,16 @@ private fun TodayPage(s: AppState, hide: Boolean, toggleHide: () -> Unit, onHist
     GlassCard(Modifier.fillMaxWidth(), radius = 28.dp, padding = 22.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Lbl("Total balance", Modifier.weight(1f))
-            Box(Modifier.clip(MwShape(99.dp)).background(Color.White.copy(alpha = 0.14f)).clickable { toggleHide() }.padding(horizontal = 12.dp, vertical = 5.dp)) {
-                Text(if (hide) "Show" else "Hide", style = MwTs(color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold))
+            Box(Modifier.clip(MwShape(99.dp)).background(MW.Ink.copy(alpha = 0.14f)).clickable { toggleHide() }.padding(horizontal = 12.dp, vertical = 5.dp)) {
+                Text(if (s.settings.hide) "Show" else "Hide", style = MwTs(color = MW.Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold))
             }
         }
         Spacer(Modifier.height(10.dp))
-        MoneyText(s.hidden(s.moneyParts(total), hide), 46f)
+        MoneyText(s.moneyParts(total), 46f)
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Pill("↓ " + (if (hide) "•••" else s.money(inn)), MW.Mint, MW.Accent)
-            Pill("↑ " + (if (hide) "•••" else s.money(out)), MW.Rose, Color(0xFFFF6B81))
+            Pill("↓ " + s.money(inn), MW.Mint, MW.Accent)
+            Pill("↑ " + s.money(out), MW.Rose, MW.Danger)
             Text("this month", style = MwTs(color = MW.Dim, fontSize = 12.sp, fontWeight = FontWeight.SemiBold))
         }
     }
@@ -424,11 +414,11 @@ private fun TodayPage(s: AppState, hide: Boolean, toggleHide: () -> Unit, onHist
         GlassCard(Modifier.weight(1f), tint = MW.Accent) {
             Lbl("Safe to spend today", color = MW.Mint)
             Spacer(Modifier.height(8.dp))
-            MoneyText(s.hidden(s.moneyParts(safe.amount), hide), 26f)
+            MoneyText(s.moneyParts(safe.amount), 26f)
             Spacer(Modifier.height(10.dp))
             if (al != null) {
                 val used = if (al.per > 0) (al.spent / al.per).toFloat().coerceIn(0f, 1f) else 0f
-                Box(Modifier.fillMaxWidth().height(5.dp).clip(MwShape(5.dp)).background(Color.White.copy(alpha = 0.14f))) {
+                Box(Modifier.fillMaxWidth().height(5.dp).clip(MwShape(5.dp)).background(MW.Ink.copy(alpha = 0.14f))) {
                     Box(Modifier.fillMaxWidth(1f - used).height(5.dp).clip(MwShape(5.dp)).background(MW.Accent))
                 }
                 Spacer(Modifier.height(8.dp))
@@ -440,17 +430,17 @@ private fun TodayPage(s: AppState, hide: Boolean, toggleHide: () -> Unit, onHist
         val bank = active.firstOrNull { it.kind == "bank" && it.bank != null }
         val bi = bank?.let { s.bankCalc(it) }
         val bankOk = bi != null && (bi.verdict == "ok" || bi.verdict == "locked")
-        GlassCard(Modifier.weight(1f), tint = if (bi == null) null else if (bankOk) MW.Accent else Color(0xFFFF6B81)) {
+        GlassCard(Modifier.weight(1f), tint = if (bi == null) null else if (bankOk) MW.Accent else MW.Danger) {
             if (bank != null && bi != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Lbl("Safe in " + bank.name, Modifier.weight(1f, fill = false), if (bankOk) MW.Mint else MW.Rose)
                 }
                 Spacer(Modifier.height(8.dp))
-                MoneyText(s.hidden(s.moneyParts(kotlin.math.max(0.0, bi.safe)), hide), 26f)
+                MoneyText(s.moneyParts(kotlin.math.max(0.0, bi.safe)), 26f)
                 Spacer(Modifier.height(10.dp))
                 val ok = bi.verdict == "ok" || bi.verdict == "locked"
                 Text(
-                    (if (ok) "✓ Fee-safe" else if (bi.verdict == "add") "Add " + (if (hide) "•••" else s.money(bi.need)) else "Fee risk") + " · ${bi.daysLeft} days left",
+                    (if (ok) "✓ Fee-safe" else if (bi.verdict == "add") "Add " + s.money(bi.need) else "Fee risk") + " · ${bi.daysLeft} days left",
                     style = MwTs(color = if (ok) MW.Mint else MW.Rose, fontSize = 12.sp, fontWeight = FontWeight.SemiBold), maxLines = 2,
                 )
             } else {
@@ -466,14 +456,14 @@ private fun TodayPage(s: AppState, hide: Boolean, toggleHide: () -> Unit, onHist
     val needs = ArrayList<NeedItem>()
     for (b in s.bills) {
         val d = billDue(b, t).dn
-        if (d - t <= 7) needs.add(NeedItem("\uD83D\uDDD3", MW.Amber, b.name, dueText(d), if (d < t) MW.Rose else MW.Dim, s.money(b.amount), Color.White, d, "bills"))
+        if (d - t <= 7) needs.add(NeedItem("\uD83D\uDDD3", MW.Amber, b.name, dueText(d), if (d < t) MW.Rose else MW.Dim, s.money(b.amount), MW.Ink, d, "bills"))
     }
     for (d in s.debts.filter { !it.paid }) {
         val due = if (d.due.isNotEmpty()) dn(d.due) else Long.MAX_VALUE
         val late = d.due.isNotEmpty() && due < t
         val who = if (d.theyOweMe) "${d.who} owes you" else "You owe ${d.who}"
         val sub = if (d.due.isEmpty()) who else who + " · " + dueText(due)
-        needs.add(NeedItem("\uD83D\uDD01", if (d.theyOweMe) MW.Accent else Color(0xFFFF6B81), d.who, sub, if (late) MW.Rose else MW.Dim, s.money(d.left()), if (d.theyOweMe) MW.Mint else Color.White, due, "debts#" + d.id))
+        needs.add(NeedItem("\uD83D\uDD01", if (d.theyOweMe) MW.Accent else MW.Danger, d.who, sub, if (late) MW.Rose else MW.Dim, s.money(d.left()), if (d.theyOweMe) MW.Mint else MW.Ink, due, "debts#" + d.id))
     }
     needs.sortBy { it.sortDn }
     if (needs.isNotEmpty() && s.homeOn("needs")) {
@@ -487,7 +477,7 @@ private fun TodayPage(s: AppState, hide: Boolean, toggleHide: () -> Unit, onHist
             }
             needs.take(4).forEachIndexed { i, n ->
                 if (i > 0) Divider()
-                Row3(n.icon, n.tint, n.title, n.sub, n.subColor, if (hide) "••••" else n.amount, n.amountColor, onClick = { if (n.route.isNotEmpty()) onOpen(n.route) })
+                Row3(n.icon, n.tint, n.title, n.sub, n.subColor, n.amount, n.amountColor, onClick = { if (n.route.isNotEmpty()) onOpen(n.route) })
             }
         }
     }
@@ -504,25 +494,14 @@ private fun TodayPage(s: AppState, hide: Boolean, toggleHide: () -> Unit, onHist
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             s.favs.forEach { f ->
                 Row(
-                    Modifier.height(40.dp).clip(MwShape(20.dp)).background(Color.White.copy(alpha = 0.08f))
-                        .border(1.dp, Color.White.copy(alpha = 0.12f), MwShape(20.dp))
-                        .clickable {
-                            if (s.acc(f.acct) == null) Toast.makeText(qctx, "That account no longer exists", Toast.LENGTH_SHORT).show()
-                            else {
-                                store.addRec(kotlinx.serialization.json.buildJsonObject {
-                                    put("id", kotlinx.serialization.json.JsonPrimitive(store.newId())); put("ts", kotlinx.serialization.json.JsonPrimitive(System.currentTimeMillis()))
-                                    put("type", kotlinx.serialization.json.JsonPrimitive(f.type)); put("acct", kotlinx.serialization.json.JsonPrimitive(f.acct)); put("to", kotlinx.serialization.json.JsonPrimitive(""))
-                                    put("cat", kotlinx.serialization.json.JsonPrimitive(f.cat)); put("amount", kotlinx.serialization.json.JsonPrimitive(f.amount))
-                                    put("date", kotlinx.serialization.json.JsonPrimitive(todayStr())); put("note", kotlinx.serialization.json.JsonPrimitive(f.name))
-                                })
-                                Toast.makeText(qctx, f.name + " added", Toast.LENGTH_SHORT).show()
-                            }
-                        }.padding(horizontal = 14.dp),
+                    Modifier.height(40.dp).clip(MwShape(20.dp)).background(MW.Ink.copy(alpha = 0.08f))
+                        .border(1.dp, MW.Ink.copy(alpha = 0.12f), MwShape(20.dp))
+                        .clickable { logFav(qctx, s, store, f) }.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(f.icon.ifBlank { "⚡" }, style = MwTs(fontSize = 15.sp))
                     Spacer(Modifier.width(7.dp))
-                    Text(f.name + "  " + s.money(f.amount), style = MwTs(color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold), maxLines = 1)
+                    Text(f.name + "  " + s.money(f.amount), style = MwTs(color = MW.Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold), maxLines = 1)
                 }
             }
             if (s.favs.isEmpty()) Box(
@@ -550,10 +529,10 @@ private fun TodayPage(s: AppState, hide: Boolean, toggleHide: () -> Unit, onHist
             val sign = if (r.type == "income") 1.0 else if (r.type == "expense") -1.0 else 0.0
             val title = r.note.ifBlank { c?.name ?: when (r.type) { "transfer" -> "Transfer"; "check" -> "Balance check"; else -> "Record" } }
             Row3(
-                if (r.type == "transfer") "⇄" else if (r.type == "check") "\u2696" else c?.icon ?: if (r.type == "income") "+" else "−", Color.White,
+                if (r.type == "transfer") "⇄" else if (r.type == "check") "\u2696" else c?.icon ?: if (r.type == "income") "+" else "−", MW.Ink,
                 title, (c?.name ?: "") + (if (c != null) " · " else "") + (s.acc(r.acct)?.name ?: ""), MW.Dim,
-                if (hide) "••••" else if (r.type == "check") "= " + s.money(r.amount) else s.money(sign * r.amount, signed = true).let { if (sign == 0.0) s.money(r.amount) else it },
-                if (r.type == "income") MW.Mint else Color.White,
+                if (r.type == "check") "= " + s.money(r.amount) else s.money(sign * r.amount, signed = true).let { if (sign == 0.0) s.money(r.amount) else it },
+                if (r.type == "income") MW.Mint else MW.Ink,
                 onClick = { onEdit(r) },
             )
         }
@@ -574,10 +553,10 @@ private fun TodayPage(s: AppState, hide: Boolean, toggleHide: () -> Unit, onHist
             val sign = if (r.type == "income") 1.0 else if (r.type == "expense") -1.0 else 0.0
             val title = r.note.ifBlank { c?.name ?: when (r.type) { "transfer" -> "Transfer"; "check" -> "Balance check"; else -> "Record" } }
             Row3(
-                if (r.type == "transfer") "⇄" else if (r.type == "check") "\u2696" else c?.icon ?: if (r.type == "income") "+" else "−", Color.White,
+                if (r.type == "transfer") "⇄" else if (r.type == "check") "\u2696" else c?.icon ?: if (r.type == "income") "+" else "−", MW.Ink,
                 title, fmtDate(r.date) + " · " + (s.acc(r.acct)?.name ?: ""), MW.Dim,
-                if (hide) "••••" else if (r.type == "check") "= " + s.money(r.amount) else s.money(sign * r.amount, signed = true).let { if (sign == 0.0) s.money(r.amount) else it },
-                if (r.type == "income") MW.Mint else Color.White,
+                if (r.type == "check") "= " + s.money(r.amount) else s.money(sign * r.amount, signed = true).let { if (sign == 0.0) s.money(r.amount) else it },
+                if (r.type == "income") MW.Mint else MW.Ink,
                 onClick = { onEdit(r) },
             )
         }
@@ -601,44 +580,44 @@ private val BRAND_TINT = listOf(
 )
 
 @Composable
-private fun MoneyPage(s: AppState, hide: Boolean, onOpen: (String) -> Unit, onHold: (String) -> Unit, onEdit: (String) -> Unit, onDelete: (String) -> Unit, onAdd: () -> Unit) {
+private fun MoneyPage(s: AppState, onOpen: (String) -> Unit, onHold: (String) -> Unit, onEdit: (String) -> Unit, onDelete: (String) -> Unit, onAdd: () -> Unit) {
     var editMode by remember { mutableStateOf(false) }
-    val bals = s.accounts.map { s.balBase(it) }
+    val bals = s.accounts.filter { !it.ignored }.map { s.balBase(it) }
     val assets = bals.filter { it > 0 }.sum()
     val liab = -bals.filter { it < 0 }.sum()
     val total = bals.sum()
     Lbl("Net balance")
     Spacer(Modifier.height(8.dp))
-    MoneyText(s.hidden(s.moneyParts(total), hide), 38f)
+    MoneyText(s.moneyParts(total), 38f)
     Spacer(Modifier.height(16.dp))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f).glass(MwShape(18.dp)).padding(horizontal = 14.dp, vertical = 10.dp)) {
             Lbl("Assets", color = MW.Mint)
             Spacer(Modifier.height(3.dp))
-            Text(s.hidden(s.moneyParts(assets), hide).let { it.first + it.second }, style = numStyle(17f))
+            Text(s.moneyParts(assets).let { it.first + it.second }, style = numStyle(17f))
         }
         Column(Modifier.weight(1f).glass(MwShape(18.dp)).padding(horizontal = 14.dp, vertical = 10.dp)) {
             Lbl("Liabilities", color = MW.Rose)
             Spacer(Modifier.height(3.dp))
-            Text(s.hidden(s.moneyParts(liab), hide).let { it.first + it.second }, style = numStyle(17f))
+            Text(s.moneyParts(liab).let { it.first + it.second }, style = numStyle(17f))
         }
     }
     Spacer(Modifier.height(16.dp))
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("${s.accounts.size} account${if (s.accounts.size == 1) "" else "s"}", Modifier.weight(1f), style = MwTs(color = MW.Dim, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold))
         Row(
-            Modifier.height(36.dp).clip(MwShape(18.dp)).background(if (editMode) MW.Accent.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.1f))
+            Modifier.height(36.dp).clip(MwShape(18.dp)).background(if (editMode) MW.Accent.copy(alpha = 0.25f) else MW.Ink.copy(alpha = 0.1f))
                 .clickable { editMode = !editMode }.padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            MwIcon(if (editMode) "check" else "gear", if (editMode) MW.Mint else Color.White, 18.dp, weight = 2f)
+            MwIcon(if (editMode) "check" else "gear", if (editMode) MW.Mint else MW.Ink, 18.dp, weight = 2f, desc = if (editMode) null else "Edit accounts")
             if (editMode) { Spacer(Modifier.width(6.dp)); Text("Done", style = MwTs(color = MW.Mint, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)) }
         }
     }
     Spacer(Modifier.height(12.dp))
     s.accounts.withIndex().chunked(2).forEach { row ->
         Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            row.forEach { (idx, a) -> AccountCard(s, a, idx, hide, editMode, Modifier.weight(1f), { onOpen(a.id) }, { onHold(a.id) }, { onEdit(a.id) }, { onDelete(a.id) }) }
+            row.forEach { (idx, a) -> AccountCard(s, a, idx, editMode, Modifier.weight(1f), { onOpen(a.id) }, { onHold(a.id) }, { onEdit(a.id) }, { onDelete(a.id) }) }
             if (row.size == 1) Spacer(Modifier.weight(1f))
         }
     }
@@ -648,7 +627,7 @@ private fun MoneyPage(s: AppState, hide: Boolean, onOpen: (String) -> Unit, onHo
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun AccountCard(s: AppState, a: Account, idx: Int, hide: Boolean, editMode: Boolean, modifier: Modifier, onClick: () -> Unit, onHold: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun AccountCard(s: AppState, a: Account, idx: Int, editMode: Boolean, modifier: Modifier, onClick: () -> Unit, onHold: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     val bal = s.balanceNow(a)
     val tint = BRAND_TINT[((a.color ?: idx) % BRAND_TINT.size + BRAND_TINT.size) % BRAND_TINT.size]
     val kind = when (a.kind) { "bank" -> "Bank account"; "card" -> "Card"; "ewallet" -> "E-wallet"; else -> "Cash / wallet" }
@@ -659,12 +638,12 @@ private fun AccountCard(s: AppState, a: Account, idx: Int, hide: Boolean, editMo
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-                Box(Modifier.size(40.dp).clip(MwShape(14.dp)).background(Color.White.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-                    GlyphIcon(a.icon.ifBlank { a.name.take(1) }, Color.White, 22.dp)
+                Box(Modifier.size(40.dp).clip(MwShape(14.dp)).background(MW.Ink.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                    GlyphIcon(a.icon.ifBlank { a.name.take(1) }, MW.Ink, 22.dp)
                 }
                 if (bi != null && !editMode) {
                     val ok = bi.verdict == "ok" || bi.verdict == "locked"
-                    Box(Modifier.clip(MwShape(99.dp)).background((if (ok) MW.Accent else Color(0xFFFF6B81)).copy(alpha = 0.22f)).padding(horizontal = 8.dp, vertical = 4.dp)) {
+                    Box(Modifier.clip(MwShape(99.dp)).background((if (ok) MW.Accent else MW.Danger).copy(alpha = 0.22f)).padding(horizontal = 8.dp, vertical = 4.dp)) {
                         Text(
                             when (bi.verdict) { "ok" -> "ON TRACK"; "locked" -> "LOCKED IN"; "add" -> "ADD MONEY"; else -> "FEE RISK" },
                             style = MwTs(color = if (ok) MW.Mint else MW.Rose, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp),
@@ -673,11 +652,11 @@ private fun AccountCard(s: AppState, a: Account, idx: Int, hide: Boolean, editMo
                 }
             }
             Column {
-                Text(a.name + if (a.ignored) " (ignored)" else "", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold))
+                Text(a.name + if (a.ignored) " (ignored)" else "", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = MW.Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold))
                 Text(kind, style = MwTs(color = MW.Dim, fontSize = 11.5.sp))
             }
-            val p = if (hide) (s.settings.cur + " \u2022\u2022\u2022\u2022\u2022") to "" else s.moneyParts(bal)
-            MoneyText(p, 20f, if (bal < 0) MW.Rose else Color.White)
+            val p = s.moneyParts(bal)
+            MoneyText(p, 20f, if (bal < 0) MW.Rose else MW.Ink)
         }
         androidx.compose.animation.AnimatedVisibility(
             editMode, Modifier.align(Alignment.TopEnd),
@@ -685,8 +664,8 @@ private fun AccountCard(s: AppState, a: Account, idx: Int, hide: Boolean, editMo
             exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.scaleOut(targetScale = 0.6f),
         ) {
             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(38.dp).clip(MwCircle).background(MW.Accent).clickable { onEdit() }, contentAlignment = Alignment.Center) { MwIcon("edit", MW.OnAccent, 20.dp, weight = 2.2f) }
-                Box(Modifier.size(38.dp).clip(MwCircle).background(Color(0xFFFFCB7A)).clickable { onDelete() }, contentAlignment = Alignment.Center) { MwIcon("trash", Color(0xFF2A1400), 20.dp, weight = 2.2f) }
+                Box(Modifier.size(38.dp).clip(MwCircle).background(MW.Accent).clickable { onEdit() }, contentAlignment = Alignment.Center) { MwIcon("edit", MW.OnAccent, 20.dp, weight = 2.2f, desc = "Edit " + a.name) }
+                Box(Modifier.size(38.dp).clip(MwCircle).background(MW.Amber).clickable { onDelete() }, contentAlignment = Alignment.Center) { MwIcon("trash", MwTheme.on(MW.Amber), 20.dp, weight = 2.2f, desc = "Delete " + a.name) }
             }
         }
     }
@@ -695,7 +674,7 @@ private fun AccountCard(s: AppState, a: Account, idx: Int, hide: Boolean, editMo
 /* ============================ PLAN ============================ */
 
 @Composable
-private fun PlanPage(s: AppState, hide: Boolean, onOpen: (String) -> Unit) {
+private fun PlanPage(s: AppState, onOpen: (String) -> Unit) {
     val ym = todayStr().take(7)
     val b = s.budgets[ym] ?: emptyMap()
     val ids = b.keys.filter { s.cat(it) != null }
@@ -705,12 +684,12 @@ private fun PlanPage(s: AppState, hide: Boolean, onOpen: (String) -> Unit) {
         GlassCard(Modifier.fillMaxWidth(), radius = 26.dp, padding = 18.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Lbl("Budget", Modifier.weight(1f))
-                Text((if (hide) "•••" else s.money(bud - spent)) + " left", style = MwTs(color = MW.Dim, fontSize = 12.sp, fontWeight = FontWeight.Bold))
+                Text(s.money(bud - spent) + " left", style = MwTs(color = MW.Dim, fontSize = 12.sp, fontWeight = FontWeight.Bold))
             }
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.Bottom) {
-                Text(if (hide) s.settings.cur + " •••••" else s.money(spent), style = numStyle(30f))
-                Text("  of " + (if (hide) "•••" else s.money(bud)), style = MwTs(color = MW.Dim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(bottom = 4.dp))
+                Text(s.money(spent), style = numStyle(30f))
+                Text("  of " + s.money(bud), style = MwTs(color = MW.Dim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(bottom = 4.dp))
             }
             Spacer(Modifier.height(10.dp))
             Bar(if (bud > 0) (spent / bud).toFloat() else 0f, MW.Accent)
@@ -720,9 +699,9 @@ private fun PlanPage(s: AppState, hide: Boolean, onOpen: (String) -> Unit) {
                 val sp = s.spentIn(ym, id)
                 val f = if (lim > 0) (sp / lim).toFloat() else 0f
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(s.cat(id)?.name ?: "", Modifier.width(78.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold))
+                    Text(s.cat(id)?.name ?: "", Modifier.width(78.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = MW.Ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold))
                     Box(Modifier.weight(1f)) { Bar(f, if (f >= 0.85f) MW.Amber else MW.Accent) }
-                    Text("${(f * 100).toInt()}%", Modifier.width(44.dp), style = MwTs(color = if (f >= 0.85f) MW.Amber else Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                    Text("${(f * 100).toInt()}%", Modifier.width(44.dp), style = MwTs(color = if (f >= 0.85f) MW.Amber else MW.Ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold), textAlign = androidx.compose.ui.text.style.TextAlign.End)
                 }
             }
         }
@@ -733,16 +712,16 @@ private fun PlanPage(s: AppState, hide: Boolean, onOpen: (String) -> Unit) {
         s.goals.chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 row.forEach { g ->
-                    val saved = g.contribs.sumOf { it.amount }
+                    val saved = s.goalSavedAmt(g)
                     val f = if (g.target > 0) (saved / g.target).toFloat().coerceIn(0f, 1f) else 0f
                     GlassCard(Modifier.weight(1f).clickable { onOpen("goals") }, radius = 24.dp, padding = 14.dp) {
-                        Row(verticalAlignment = Alignment.CenterVertically) { GlyphIcon(g.icon.ifBlank { "🎯" }, MW.Mint, 18.dp); Spacer(Modifier.width(8.dp)); Text(g.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)) }
+                        Row(verticalAlignment = Alignment.CenterVertically) { GlyphIcon(g.icon.ifBlank { "🎯" }, MW.Mint, 18.dp); Spacer(Modifier.width(8.dp)); Text(g.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = MW.Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)) }
                         Spacer(Modifier.height(6.dp))
                         Text("${(f * 100).toInt()}%", style = numStyle(24f))
                         Spacer(Modifier.height(6.dp))
                         Bar(f, MW.Accent)
                         Spacer(Modifier.height(6.dp))
-                        Text(if (hide) "••••" else (s.money(saved) + " of " + s.money(g.target)), style = MwTs(color = MW.Dim, fontSize = 11.5.sp), maxLines = 2)
+                        Text((s.money(saved) + " of " + s.money(g.target)), style = MwTs(color = MW.Dim, fontSize = 11.5.sp), maxLines = 2)
                     }
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -757,7 +736,7 @@ private fun PlanPage(s: AppState, hide: Boolean, onOpen: (String) -> Unit) {
             s.bills.sortedBy { billDue(it, t).dn }.take(4).forEachIndexed { i, b ->
                 if (i > 0) Divider()
                 val d = billDue(b, t).dn
-                Row3("🧾", if (d <= t) MW.Amber else Color.White, b.name, dueText(d), if (d < t) MW.Rose else MW.Dim, if (hide) "••••" else s.money(b.amount), onClick = { onOpen("bills") })
+                Row3("🧾", if (d <= t) MW.Amber else MW.Ink, b.name, dueText(d), if (d < t) MW.Rose else MW.Dim, s.money(b.amount), onClick = { onOpen("bills") })
             }
         }
         Spacer(Modifier.height(14.dp))
@@ -774,14 +753,14 @@ private fun PlanPage(s: AppState, hide: Boolean, onOpen: (String) -> Unit) {
         if (open.isEmpty()) {
             Text("No open debts", Modifier.padding(top = 8.dp), style = MwTs(color = MW.Dim, fontSize = 13.sp))
         } else {
-            Text(if (hide) "Owed to you ••• · You owe •••" else "Owed to you ${s.money(owed)} · You owe ${s.money(iowe)}", Modifier.padding(top = 6.dp), style = MwTs(color = MW.Dim, fontSize = 12.sp))
+            Text("Owed to you ${s.money(owed)} · You owe ${s.money(iowe)}", Modifier.padding(top = 6.dp), style = MwTs(color = MW.Dim, fontSize = 12.sp))
             val t = todayDn()
             open.take(4).forEach { d ->
                 Divider()
                 val late = d.due.isNotEmpty() && dn(d.due) < t
                 val who = if (d.theyOweMe) "Owes you" else "You owe"
                 val sub = who + (if (d.pays.isNotEmpty()) " · paid " + s.money(d.paidSoFar()) + " of " + s.money(d.amount) else "") + (if (d.due.isNotEmpty()) " · " + dueText(dn(d.due)) else "")
-                Row3("\uD83D\uDD01", if (d.theyOweMe) MW.Accent else Color(0xFFFF6B81), d.who, sub, if (late) MW.Rose else MW.Dim, if (hide) "••••" else s.money(d.left()), if (d.theyOweMe) MW.Mint else Color.White, onClick = { onOpen("debts") })
+                Row3("\uD83D\uDD01", if (d.theyOweMe) MW.Accent else MW.Danger, d.who, sub, if (late) MW.Rose else MW.Dim, s.money(d.left()), if (d.theyOweMe) MW.Mint else MW.Ink, onClick = { onOpen("debts") })
             }
         }
     }
@@ -793,7 +772,7 @@ private fun PlanPage(s: AppState, hide: Boolean, onOpen: (String) -> Unit) {
 
 @Composable
 private fun Bar(f: Float, color: Color) {
-    Box(Modifier.fillMaxWidth().height(6.dp).clip(MwShape(6.dp)).background(Color.White.copy(alpha = 0.14f))) {
+    Box(Modifier.fillMaxWidth().height(6.dp).clip(MwShape(6.dp)).background(MW.Ink.copy(alpha = 0.14f))) {
         Box(Modifier.fillMaxWidth(f.coerceIn(0.001f, 1f)).height(6.dp).clip(MwShape(6.dp)).background(color))
     }
 }
@@ -805,26 +784,26 @@ private fun NamePrompt(onSave: (String) -> Unit, onSkip: () -> Unit) {
     var name by remember { mutableStateOf("") }
     androidx.compose.ui.window.Dialog(onDismissRequest = onSkip) {
         Column(
-            Modifier.popIn().fillMaxWidth().clip(MwShape(28.dp)).background(Color(0xFF0E1426))
-                .border(1.dp, Color.White.copy(alpha = 0.16f), MwShape(28.dp)).padding(22.dp),
+            Modifier.popIn().fillMaxWidth().clip(MwShape(28.dp)).background(MW.Card)
+                .border(1.dp, MW.Ink.copy(alpha = 0.16f), MwShape(28.dp)).padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("What should I call you?", style = MwTs(color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold))
+            Text("What should I call you?", style = MwTs(color = MW.Ink, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold))
             Text("Just for the greeting on Home. It stays on this phone.", style = MwTs(color = MW.Dim, fontSize = 13.sp))
-            Box(Modifier.fillMaxWidth().clip(MwShape(16.dp)).background(Color.White.copy(alpha = 0.08f)).padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Box(Modifier.fillMaxWidth().clip(MwShape(16.dp)).background(MW.Ink.copy(alpha = 0.08f)).padding(horizontal = 16.dp, vertical = 14.dp)) {
                 androidx.compose.foundation.text.BasicTextField(
                     name, { name = it.take(24) }, singleLine = true,
-                    textStyle = MwTs(color = Color.White, fontSize = 16.sp),
+                    textStyle = MwTs(color = MW.Ink, fontSize = 16.sp),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(MW.Accent),
-                    decorationBox = { inner -> Box { if (name.isEmpty()) Text("Your name", style = MwTs(color = Color.White.copy(alpha = 0.4f), fontSize = 16.sp)); inner() } },
+                    decorationBox = { inner -> Box { if (name.isEmpty()) Text("Your name", style = MwTs(color = MW.Ink.copy(alpha = 0.4f), fontSize = 16.sp)); inner() } },
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.weight(1f).height(48.dp).clip(MwShape(24.dp)).background(Color.White.copy(alpha = 0.1f)).clickable { onSkip() }, contentAlignment = Alignment.Center) {
-                    Text("Skip", style = MwTs(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold))
+                Box(Modifier.weight(1f).height(48.dp).clip(MwShape(24.dp)).background(MW.Ink.copy(alpha = 0.1f)).clickable { onSkip() }, contentAlignment = Alignment.Center) {
+                    Text("Skip", style = MwTs(color = MW.Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold))
                 }
                 Box(
-                    Modifier.weight(1f).height(48.dp).clip(MwShape(24.dp)).background(Brush.linearGradient(listOf(MW.Mint, MW.Accent)))
+                    Modifier.weight(1f).height(48.dp).clip(MwShape(24.dp)).background(MW.Btn)
                         .clickable { if (name.isNotBlank()) onSave(name.trim()) else onSkip() },
                     contentAlignment = Alignment.Center,
                 ) { Text("Save", style = MwTs(color = MW.OnAccent, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)) }

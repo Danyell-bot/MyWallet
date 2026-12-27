@@ -1,11 +1,5 @@
 package com.example.mywallet.ui
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -116,8 +110,17 @@ fun FlameIcon(tier: Int, size: Dp, modifier: Modifier = Modifier, locked: Boolea
     val core = remember { PathParser().parsePathString(CORE).toPath() }
     val wing = remember { wingPath() }
     val crown = remember { crownPath() }
-    val ph by (if (animated) rememberInfiniteTransition(label = "flame").animateFloat(0f, 1f, infiniteRepeatable(tween(12000, easing = LinearEasing), RepeatMode.Restart), label = "ph")
-    else remember { androidx.compose.runtime.mutableStateOf(0f) })
+    // about 20 pictures a second is enough for a flame, and it rests while another screen covers it,
+    // while the app is in the background, and when animations are switched off in the phone settings
+    val phase = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val paused = LocalScenePaused.current
+    if (animated && !paused) androidx.compose.runtime.LaunchedEffect(tr) {
+        if (coroutineContext[androidx.compose.ui.MotionDurationScale]?.scaleFactor == 0f) return@LaunchedEffect
+        while (true) {
+            androidx.compose.runtime.withFrameMillis { phase.floatValue = (it % 12_000L) / 12_000f }
+            kotlinx.coroutines.delay(45)
+        }
+    }
 
     val dark = if (locked) Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
         drawContent()
@@ -125,7 +128,7 @@ fun FlameIcon(tier: Int, size: Dp, modifier: Modifier = Modifier, locked: Boolea
     } else Modifier
     Canvas(modifier.size(size).then(dark)) {
         val u = this.size.width / 36f
-        scale(u, u, pivot = Offset.Zero) { drawFlame(sp, ph, animated, body, core, wing, crown) }
+        scale(u, u, pivot = Offset.Zero) { drawFlame(sp, phase.floatValue, animated, body, core, wing, crown) }
     }
 }
 

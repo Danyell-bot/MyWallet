@@ -18,11 +18,91 @@ import java.io.File
  * (`state`). Every change edits `root` directly, so fields this app does not know about
  * (receipt photos, badges, dev settings, ...) are never lost and can be exported back to the web app.
  */
+
+/** passcode and lock settings belong to this phone: they are never written to a backup or taken from one */
+private val DEVICE_ONLY = setOf("lock", "passHash", "passSalt", "bio", "secure")
+
+private fun JsonObject.text(k: String) = (this[k] as? JsonPrimitive)?.content ?: ""
+
+private val idSeq = java.util.concurrent.atomic.AtomicInteger((0..9999).random())
+
+/** unique even when many are made in the same millisecond (imports, recurring catch-up) */
+internal fun freshId(): String =
+    "n" + System.currentTimeMillis().toString(36) + Math.floorMod(idSeq.getAndIncrement(), 46656).toString(36).padStart(3, '0')
+
+internal fun withoutLock(r: JsonObject): JsonObject {
+    val st = r["settings"] as? JsonObject ?: return r
+    return JsonObject(r + ("settings" to JsonObject(st - DEVICE_ONLY)))
+}
+
+/**
+ * Keeps bills and debts in step with the records that paid them. Deleting a payment record makes the bill unpaid
+ * (or reopens the debt), and changing its amount changes the payment. Runs on every save, so no screen has to remember to.
+ */
+internal fun syncLinks(r: JsonObject): JsonObject {
+    fun list(k: String) = (r[k] as? JsonArray)?.filterIsInstance<JsonObject>() ?: emptyList()
+    val wanted = HashSet<String>()
+    list("bills").forEach { b -> (b["paidBy"] as? JsonObject)?.values?.forEach { (it as? JsonPrimitive)?.let { p -> wanted.add(p.content) } } }
+    list("debts").forEach { d -> (d["pays"] as? JsonArray)?.forEach { p -> (p as? JsonObject)?.text("rec")?.let { if (it.isNotEmpty()) wanted.add(it) } } }
+    if (wanted.isEmpty()) return r
+    val recs = list("recs").filter { it.text("id") in wanted }.associateBy { it.text("id") }
+
+    val bills = (r["bills"] as? JsonArray)?.map { e ->
+        val b = e as? JsonObject ?: return@map e
+        val by = b["paidBy"] as? JsonObject ?: return@map e
+        val gone = by.filterValues { (it as? JsonPrimitive)?.content !in recs }.keys
+        if (gone.isEmpty()) return@map e
+        val paid = (b["paid"] as? JsonArray)?.filter { (it as? JsonPrimitive)?.content !in gone } ?: emptyList()
+        JsonObject(b + ("paidBy" to JsonObject(by - gone)) + ("paid" to JsonArray(paid)))
+    }
+    val debts = (r["debts"] as? JsonArray)?.map { e ->
+        val d = e as? JsonObject ?: return@map e
+        val old = d["pays"] as? JsonArray ?: return@map e
+        val pays = old.mapNotNull { p ->
+            val o = p as? JsonObject ?: return@mapNotNull p
+            val id = o.text("rec")
+            if (id.isEmpty()) return@mapNotNull o
+            val rec = recs[id] ?: return@mapNotNull null
+            val was = o.text("recAmt").toDoubleOrNull() ?: 0.0
+            val now = rec.text("amount").toDoubleOrNull() ?: 0.0
+            var n: JsonObject = o
+            if (was > 0 && now != was) n = JsonObject(n + mapOf(
+                "amount" to JsonPrimitive(Math.round((o.text("amount").toDoubleOrNull() ?: 0.0) * now / was * 100) / 100.0), "recAmt" to JsonPrimitive(now)))
+            if (rec.text("date") != o.text("date")) n = JsonObject(n + ("date" to JsonPrimitive(rec.text("date"))))
+            n
+        }
+        if (pays == old.toList()) return@map e
+        val sum = pays.sumOf { (it as? JsonObject)?.text("amount")?.toDoubleOrNull() ?: 0.0 }
+        JsonObject(d + ("pays" to JsonArray(pays)) + ("paid" to JsonPrimitive(sum >= (d.text("amount").toDoubleOrNull() ?: 0.0) - 0.005)))
+    }
+    var out = r
+    if (bills != null) out = JsonObject(out + ("bills" to JsonArray(bills)))
+    if (debts != null) out = JsonObject(out + ("debts" to JsonArray(debts)))
+    return out
+}
+
+/** forget which records paid what, for the records in `ids`: the bill or debt stays paid when an account or category is deleted */
+internal fun unlink(r: JsonObject, ids: Set<String>): JsonObject {
+    if (ids.isEmpty()) return r
+    fun each(k: String, f: (JsonObject) -> JsonObject) = JsonArray((r[k] as? JsonArray)?.map { (it as? JsonObject)?.let(f) ?: it } ?: emptyList())
+    return JsonObject(r + mapOf(
+        "bills" to each("bills") { b -> (b["paidBy"] as? JsonObject)?.let { by -> JsonObject(b + ("paidBy" to JsonObject(by.filterValues { (it as? JsonPrimitive)?.content !in ids }))) } ?: b },
+        "debts" to each("debts") { d -> (d["pays"] as? JsonArray)?.let { ps -> JsonObject(d + ("pays" to JsonArray(ps.map { p -> if ((p as? JsonObject)?.text("rec") in ids) JsonObject((p as JsonObject) - "rec" - "recAmt") else p }))) } ?: d },
+    ))
+}
+
 class Store(private val context: Context) {
     private val file = File(context.filesDir, "mywallet-v13.json")
     private val bak = File(context.filesDir, "mywallet-v13.json.bak")
+    private val tmp = File(context.filesDir, "mywallet-v13.json.tmp")
     private val photoDir = File(context.filesDir, "photos")
     private var root: JsonObject? = null
+    /** there is a data file, but it could not be opened. It is kept, never overwritten. */
+    var unreadable by mutableStateOf(false)
+        private set
+    /** the last save did not reach the disk (usually: storage is full) */
+    var saveFailed by mutableStateOf(false)
+        private set
     var state: AppState? by mutableStateOf(null)
         private set
 
@@ -32,15 +112,26 @@ class Store(private val context: Context) {
 
     private fun saveLater(r: JsonObject) { pending.set(r); io.execute { pending.getAndSet(null)?.let { writeNow(it) } } }
 
-    private fun writeNow(r: JsonObject) {
-        try {
+    /** only ever runs on the `io` thread, so two saves can never overlap */
+    private fun writeNow(r: JsonObject): Boolean {
+        val ok = try {
             val bytes = Vault.seal(r.toString().toByteArray(Charsets.UTF_8))
-            val tmp = File(context.filesDir, "mywallet-v13.json.tmp")
-            tmp.writeBytes(bytes)
+            java.io.FileOutputStream(tmp).use { it.write(bytes); it.fd.sync() }
             if (file.exists()) { bak.delete(); file.renameTo(bak) }
             if (!tmp.renameTo(file)) { file.writeBytes(bytes); tmp.delete() }
-        } catch (e: Exception) { }
+            true
+        } catch (e: Exception) { false }
+        saveFailed = !ok
+        return ok
     }
+
+    /** replace everything on disk and wait for it; anything still waiting to be saved is dropped */
+    private fun writeAndWait(r: JsonObject): Boolean = try {
+        io.submit(java.util.concurrent.Callable { pending.set(null); writeNow(r) }).get()
+    } catch (e: Exception) { false }
+
+    /** is the data file on this phone really encrypted? (false on the rare phone without a working Keystore) */
+    fun isEncrypted(): Boolean = try { file.inputStream().use { it.read() == 'M'.code && it.read() == 'W'.code } } catch (e: Exception) { true }
 
     /** wait until everything is saved (call when the app goes to the background) */
     fun flush() { try { io.submit { }.get(4, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { } }
@@ -55,12 +146,12 @@ class Store(private val context: Context) {
         photoDir.listFiles()?.forEach { if (it.name.endsWith(".p")) photoIds.add(it.name.removeSuffix(".p")) }
     }
 
-    private fun savePhotoFromUrl(id: String, url: String) {
+    private fun savePhotoFromUrl(id: String, url: String, dir: File = photoDir) {
         try {
             val bytes = android.util.Base64.decode(url.substringAfter("base64,"), android.util.Base64.DEFAULT)
-            photoDir.mkdirs()
-            pf(id).writeBytes(Vault.seal(bytes, compress = false))
-            photoIds.add(safeId(id))
+            dir.mkdirs()
+            File(dir, safeId(id) + ".p").writeBytes(Vault.seal(bytes, compress = false))
+            if (dir == photoDir) photoIds.add(safeId(id))
         } catch (e: Exception) { }
     }
 
@@ -78,7 +169,6 @@ class Store(private val context: Context) {
             if (!hasPhoto(id)) return
             pf(id).delete(); photoIds.remove(safeId(id))
         } else {
-            // same picture as before? nothing to do
             savePhotoFromUrl(id, dataUrl)
         }
         touch()
@@ -111,8 +201,8 @@ class Store(private val context: Context) {
         var plain = false
         var r = readFile(file)
         if (r != null) plain = try { file.inputStream().use { it.read() } == '{'.code } catch (e: Exception) { false }
-        if (r == null) r = readFile(bak)
-        if (r == null) return
+        if (r == null) r = readFile(tmp) ?: readFile(bak)    // tmp: the phone died between the two renames of a save
+        if (r == null) { unreadable = file.exists() || bak.exists(); return }
         try {
             scanPhotos()
             // older versions kept receipt photos inside the data file: move them out
@@ -125,16 +215,25 @@ class Store(private val context: Context) {
             root = r
             val st = AppJson.decodeFromJsonElement(AppState.serializer(), r)
             state = st
-            if (plain) { writeNow(r); writeNow(r) }   // now encrypted, and the plain copy is rotated out
+            if (plain) { writeAndWait(r); writeAndWait(r) }   // now encrypted, and the plain copy is rotated out
             pushWidget(st)
-        } catch (e: Exception) { root = null; state = null }
+        } catch (e: Exception) { root = null; state = null; unreadable = true }
+    }
+
+    /** before anything replaces a data file we could not open, put it aside so it can still be rescued */
+    private fun keepUnreadable() {
+        if (!unreadable) return
+        listOf(file, bak).forEach { if (it.exists()) it.renameTo(File(context.filesDir, it.name + ".unreadable")) }
+        unreadable = false
     }
 
     /** Returns null on success, or a short message to show the user. */
     fun importBackup(text: String): String? = applyBackup(text.trim().removePrefix("\uFEFF"))
 
     /** reads backup files made by this app (compressed, optionally password protected) and plain .json backups */
-    fun importBackupBytes(data: ByteArray, password: String?): String? {
+    suspend fun importBackupBytes(data: ByteArray, password: String?): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { importNow(data, password) }
+
+    private fun importNow(data: ByteArray, password: String?): String? {
         var b = data
         if (BackupCrypto.isEncrypted(b)) {
             if (password.isNullOrEmpty()) return "NEED_PASSWORD"
@@ -148,14 +247,22 @@ class Store(private val context: Context) {
             ?: return "That is not a valid backup file."
         if (r["accounts"] !is JsonArray || r["recs"] !is JsonArray || r["cats"] !is JsonArray)
             return "That is not a MyWallet backup."
-        val nr = JsonObject(r - "photos")
+        // the passcode of this phone stays, whatever the backup says
+        val mine = (root?.get("settings") as? JsonObject)?.filterKeys { it in DEVICE_ONLY } ?: emptyMap()
+        val clean0 = withoutLock(JsonObject(r - "photos"))
+        val nr = JsonObject(clean0 + ("settings" to JsonObject(((clean0["settings"] as? JsonObject) ?: JsonObject(emptyMap())) + mine)))
         val parsed = try { AppJson.decodeFromJsonElement(AppState.serializer(), nr) } catch (e: Exception) {
             return "Could not read this backup: " + (e.message ?: "unknown error").take(120)
         }
-        photoDir.listFiles()?.forEach { it.delete() }
-        photoIds.clear()
-        (r["photos"] as? JsonObject)?.forEach { (id, v) -> (v as? JsonPrimitive)?.takeIf { it.isString }?.let { savePhotoFromUrl(id, it.content) } }
-        writeNow(nr)
+        // photos go to a side folder first: nothing you have now is removed until the new data is safely saved
+        val fresh = File(context.filesDir, "photos.new")
+        fresh.deleteRecursively()
+        (r["photos"] as? JsonObject)?.forEach { (id, v) -> (v as? JsonPrimitive)?.takeIf { it.isString }?.let { savePhotoFromUrl(id, it.content, fresh) } }
+        keepUnreadable()
+        if (!writeAndWait(nr)) { fresh.deleteRecursively(); return "Could not save it. Free up some storage and try again. Nothing was changed." }
+        photoDir.deleteRecursively()
+        fresh.renameTo(photoDir)
+        scanPhotos()
         root = nr
         state = parsed
         pushWidget(parsed)
@@ -163,11 +270,11 @@ class Store(private val context: Context) {
     }
 
     /** the data without receipt photos, as text (developer tools) */
-    fun exportJson(): String? = root?.toString()
+    fun exportJson(): String? = root?.let { withoutLock(it).toString() }
 
     /** a full backup file: data + receipt photos, compressed, and locked with the password if one is given */
     fun backupBytes(password: String?): ByteArray {
-        val r = root ?: return ByteArray(0)
+        val r = withoutLock(root ?: return ByteArray(0))
         val out = ByteArrayOutputStream()
         val head = r.toString()
         out.write(head.substring(0, head.length - 1).toByteArray(Charsets.UTF_8))
@@ -187,7 +294,8 @@ class Store(private val context: Context) {
         return BackupCrypto.seal(out.toByteArray(), password)
     }
 
-    private fun commit(newRoot: JsonObject) {
+    private fun commit(changed: JsonObject) {
+        val newRoot = syncLinks(changed)
         val parsed = AppJson.decodeFromJsonElement(AppState.serializer(), newRoot)
         root = newRoot
         state = parsed
@@ -221,37 +329,63 @@ class Store(private val context: Context) {
                 kotlinx.serialization.json.buildJsonObject { put("id", "f2"); put("name", "Bus"); put("icon", "\uD83D\uDE8C"); put("type", "expense"); put("cat", "e_Transport"); put("acct", "a1"); put("amount", 13) },
             )))
         }
+        keepUnreadable()
         photoDir.listFiles()?.forEach { it.delete() }; photoIds.clear()
-        writeNow(r)
+        writeAndWait(r)
         root = r
         val st = AppJson.decodeFromJsonElement(AppState.serializer(), r)
         state = st
         pushWidget(st)
     }
 
-    /** delete everything this app stores (data file, its backup copy, receipt photos) */
+    /** delete everything this app stores: data, its copies, photos, widget numbers, reminders and small preferences */
     fun resetAll() {
-        io.submit { }.get(4, java.util.concurrent.TimeUnit.SECONDS)
         pending.set(null)
-        file.delete(); bak.delete()
-        photoDir.listFiles()?.forEach { it.delete() }; photoIds.clear()
+        io.submit {
+            context.filesDir.listFiles()?.forEach { if (it.name.startsWith("mywallet-v13") || it.name.startsWith("photos")) it.deleteRecursively() }
+        }.get()
+        context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+        deleteOldWebData()
+        photoIds.clear()
+        com.example.mywallet.GentleReminders.cancel(context)
+        context.getSharedPreferences("mw_prefs", 0).edit().clear().apply()
+        com.example.mywallet.MwWidget.push(context, null, null)
         root = null
         state = null
+        unreadable = false
     }
+
+    /* ---- the first MyWallet (a web page inside an app) kept its own copy of the data, not encrypted ---- */
+    private val webDir get() = File(context.applicationInfo.dataDir, "app_webview")
+    /** looks for its storage key, because printing a statement makes an (empty) web folder too */
+    fun hasOldWebData(): Boolean = try {
+        webDir.walkTopDown().any { f -> f.isFile && "Local Storage" in f.path && f.length() < 64_000_000 && String(f.readBytes(), Charsets.ISO_8859_1).contains("ipon.") }
+    } catch (e: Exception) { false }
+    fun deleteOldWebData() { webDir.deleteRecursively() }
 
     /** redraw everything (time travel, a new day, a changed photo) */
     fun touch() { state = state?.let { it.copy(rev = it.rev + 1) } }
 
     private fun pushWidget(s: AppState) {
         try {
-            val total = s.accounts.filter { !it.ignored }.sumOf { s.balBase(it) }
-            com.example.mywallet.MwWidget.push(context, s.money(total), s.money(s.safeToday().amount), s.settings.hide)
+            // hidden or locked: the numbers are not even stored for the widget
+            if (s.settings.hide || lockOn()) com.example.mywallet.MwWidget.push(context, null, null)
+            else com.example.mywallet.MwWidget.push(context, s.money(s.accounts.filter { !it.ignored }.sumOf { s.balBase(it) }), s.money(s.safeToday().amount))
         } catch (e: Exception) { }
     }
 
     private fun recsOf(r: JsonObject): List<JsonElement> = (r["recs"] as? JsonArray) ?: emptyList()
 
-    fun newId(): String = "n" + System.currentTimeMillis().toString(36) + (100..999).random()
+    fun newId(): String = freshId()
+
+    /** a new record dated today, ready for addRec, payBill or payDebt */
+    fun newRec(type: String, acct: String, cat: String, amount: Double, note: String): JsonObject = JsonObject(mapOf(
+        "id" to JsonPrimitive(newId()), "ts" to JsonPrimitive(System.currentTimeMillis()), "type" to JsonPrimitive(type), "acct" to JsonPrimitive(acct), "to" to JsonPrimitive(""),
+        "cat" to JsonPrimitive(cat), "amount" to JsonPrimitive(amount), "date" to JsonPrimitive(todayStr()), "note" to JsonPrimitive(note),
+    ))
+
+    /** try a failed save again */
+    fun retrySave() { root?.let { saveLater(it) } }
 
     fun addRec(rec: JsonObject) {
         val r = root ?: return
@@ -311,8 +445,8 @@ class Store(private val context: Context) {
     fun setTop(key: String, value: JsonElement) {
         val r = root ?: return
         val nr = JsonObject(r + (key to value))
-        saveLater(nr)
         root = nr
+        saveLater(nr)
     }
 
     /* ---- generic lists with an `id` (bills, debts, goals, cats, favs, accounts) ---- */
@@ -346,51 +480,45 @@ class Store(private val context: Context) {
     fun hashPin(pin: String): String =
         java.security.MessageDigest.getInstance("SHA-256").digest(("ipon:" + pin).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
-    private fun slowHash(pin: String, salt: String): String {
-        val f = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        return f.generateSecret(javax.crypto.spec.PBEKeySpec(pin.toCharArray(), salt.toByteArray(Charsets.UTF_8), 120_000, 256)).encoded.joinToString("") { "%02x".format(it) }
-    }
+    private fun slowHash(pin: String, salt: String): String =
+        slowKey(pin, salt.toByteArray(Charsets.UTF_8), 120_000).joinToString("") { "%02x".format(it) }
 
     /** the settings to save for a new passcode: a random salt and a slow hash */
-    fun pinSettings(pin: String): Map<String, JsonElement> {
+    suspend fun pinSettings(pin: String): Map<String, JsonElement> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
         val salt = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
-        return mapOf("passHash" to JsonPrimitive(slowHash(pin, salt)), "passSalt" to JsonPrimitive(salt), "lock" to JsonPrimitive(true))
+        mapOf("passHash" to JsonPrimitive(slowHash(pin, salt)), "passSalt" to JsonPrimitive(salt), "lock" to JsonPrimitive(true))
     }
 
     private val prefs get() = context.getSharedPreferences("mw_prefs", 0)
 
-    /** seconds left before another passcode try is allowed (after 5 wrong tries the wait grows) */
-    fun lockWaitSec(): Long = maxOf(0L, (prefs.getLong("pin_until", 0L) - System.currentTimeMillis() + 999) / 1000)
+    /**
+     * Seconds left before another passcode try is allowed (after 5 wrong tries the wait grows).
+     * Counts time since boot, not the clock, so changing the phone's time does not skip it; a restart starts the wait again.
+     */
+    fun lockWaitSec(): Long {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val at = prefs.getLong("pin_at", 0L)
+        return maxOf(0L, ((if (now >= at) at else 0L) + prefs.getLong("pin_wait", 0L) - now + 999) / 1000)
+    }
 
-    fun checkPin(pin: String): Boolean {
+    suspend fun checkPin(pin: String): Boolean {
         if (lockWaitSec() > 0) return false
         val salt = settingStr("passSalt")
         val stored = settingStr("passHash")
-        val ok = if (salt.isEmpty()) hashPin(pin) == stored else java.security.MessageDigest.isEqual(slowHash(pin, salt).toByteArray(), stored.toByteArray())
+        val ok = if (salt.isEmpty()) hashPin(pin) == stored
+            else java.security.MessageDigest.isEqual(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { slowHash(pin, salt) }.toByteArray(), stored.toByteArray())
         if (ok) {
-            prefs.edit().putInt("pin_fails", 0).putLong("pin_until", 0L).apply()
+            prefs.edit().putInt("pin_fails", 0).putLong("pin_wait", 0L).apply()
             if (salt.isEmpty()) updateSettings(pinSettings(pin))    // old passcode: upgrade it silently
         } else {
             val n = prefs.getInt("pin_fails", 0) + 1
             val wait = if (n >= 5) minOf(900_000L, 30_000L shl minOf(n - 5, 5)) else 0L
-            prefs.edit().putInt("pin_fails", n).putLong("pin_until", if (wait > 0) System.currentTimeMillis() + wait else 0L).apply()
+            prefs.edit().putInt("pin_fails", n).putLong("pin_at", android.os.SystemClock.elapsedRealtime()).putLong("pin_wait", wait).commit()
         }
         return ok
     }
 
     /* ---- recurring records ---- */
-    private fun dueOn(r: JsonObject, d: Long): Boolean {
-        val freq = (r["freq"] as? JsonPrimitive)?.content ?: "monthly"
-        val (y, m, day) = civilFromDays(d)
-        val dim = daysInMonth(y, m - 1)
-        fun n(k: String, def: Long) = (r[k] as? JsonPrimitive)?.content?.toDoubleOrNull()?.toLong() ?: def
-        return when (freq) {
-            "weekly" -> Math.floorMod(d + 4, 7L) == n("wd", 1)
-            "twice" -> day == minOf(n("d1", 1), dim) || day == minOf(n("d2", 15), dim)
-            else -> day == minOf(n("d1", 1), dim)
-        }
-    }
-
     /** adds every recurring record that came due since last time. Returns how many were added. */
     fun runRecurring(): Int {
         val r = root ?: return 0
@@ -402,11 +530,12 @@ class Store(private val context: Context) {
         val now = System.currentTimeMillis()
         val updated = rec.map { e ->
             val o = e as? JsonObject ?: return@map e
-            val acct = (o["acct"] as? JsonPrimitive)?.content ?: ""
-            if (acct !in accIds) return@map e
-            val last = (o["last"] as? JsonPrimitive)?.content ?: todayStr()
-            for (d in maxOf(dn(last) + 1, t - 400)..t) {
-                if (dueOn(o, d)) added.add(JsonObject(mapOf(
+            val acct = o.text("acct")
+            val last = o.text("last").ifEmpty { todayStr() }
+            if (dn(last) >= t) return@map e       // up to date, or it starts on a later day
+            // without an account it is paused: the days are skipped, not saved up
+            if (acct in accIds) for (d in maxOf(dn(last) + 1, t - 400)..t) {
+                if (recurDue(o, d)) added.add(JsonObject(mapOf(
                     "id" to JsonPrimitive(newId()), "ts" to JsonPrimitive(now + added.size),
                     "type" to (o["type"] ?: JsonPrimitive("expense")), "acct" to JsonPrimitive(acct), "to" to JsonPrimitive(""),
                     "cat" to (o["cat"] ?: JsonPrimitive("")), "amount" to (o["amount"] ?: JsonPrimitive(0)),
@@ -415,7 +544,7 @@ class Store(private val context: Context) {
             }
             JsonObject(o + ("last" to JsonPrimitive(fromDn(t))))
         }
-        commit(JsonObject(r + ("recurring" to JsonArray(updated)) + ("recs" to JsonArray(recsOf(r) + added))))
+        if (updated != rec) commit(JsonObject(r + ("recurring" to JsonArray(updated)) + ("recs" to JsonArray(recsOf(r) + added))))
         return added.size
     }
 
@@ -439,10 +568,20 @@ class Store(private val context: Context) {
                     "note" to JsonPrimitive((if (note.isNotEmpty()) "$note \u00B7 " else "") + "Sent to a deleted account"))))
             } else recs.add(o)
         }
-        val accts = listAt(r, "accounts").filter { (it as? JsonObject)?.get("id")?.jsonPrimitive?.content != id }
-        commit(JsonObject(r + ("recs" to JsonArray(recs)) + ("accounts" to JsonArray(accts))))
+        val accts = listAt(r, "accounts").filter { (it as? JsonObject)?.text("id") != id }
+        val kept = recs.mapNotNull { (it as? JsonObject)?.text("id") }.toSet()
+        val gone = listAt(r, "recs").mapNotNull { (it as? JsonObject)?.text("id") }.toSet() - kept
+        var nr = unlink(r, gone)
+        nr = JsonObject(nr + ("recs" to JsonArray(recs)) + ("accounts" to JsonArray(accts)) + ("favs" to JsonArray(listAt(nr, "favs").filter { (it as? JsonObject)?.text("acct") != id })))
+        commit(blank(nr, "acct", id, "bills", "recurring", "goals"))
         cleanPhotos()
     }
+
+    /** nothing may keep pointing at a deleted account or category */
+    private fun blank(r: JsonObject, field: String, id: String, vararg lists: String): JsonObject =
+        JsonObject(r + lists.filter { r[it] is JsonArray }.associateWith { k ->
+            JsonArray(listAt(r, k).map { e -> if ((e as? JsonObject)?.text(field) == id) JsonObject((e as JsonObject) + (field to JsonPrimitive(""))) else e })
+        })
 
     /** raw object of one list item (so unknown fields are kept when editing) */
     fun rawItem(key: String, id: String): JsonObject? =
@@ -453,20 +592,12 @@ class Store(private val context: Context) {
         val r = root ?: return
         val recs = listAt(r, "recs").filter { (it as? JsonObject)?.get("cat")?.jsonPrimitive?.content != id }
         val cats = listAt(r, "cats").filter { (it as? JsonObject)?.get("id")?.jsonPrimitive?.content != id }
+        val gone = listAt(r, "recs").mapNotNull { (it as? JsonObject)?.takeIf { o -> o.text("cat") == id }?.text("id") }.toSet()
         val bud = (r["budgets"] as? JsonObject)?.let { b -> JsonObject(b.mapValues { (_, v) -> (v as? JsonObject)?.let { o -> JsonObject(o - id) } ?: v }) }
-        var nr = r + ("recs" to JsonArray(recs)) + ("cats" to JsonArray(cats))
+        var nr = unlink(r, gone) + ("recs" to JsonArray(recs)) + ("cats" to JsonArray(cats))
         if (bud != null) nr = nr + ("budgets" to bud)
-        commit(JsonObject(nr))
-    }
-
-    /** mark a debt paid and book the matching record in one go */
-    fun settleDebt(debtId: String, rec: JsonObject) {
-        val r = root ?: return
-        val debts = listAt(r, "debts").map { e ->
-            val o = e as? JsonObject
-            if (o != null && (o["id"] as? JsonPrimitive)?.content == debtId) JsonObject(o + ("paid" to kotlinx.serialization.json.JsonPrimitive(true))) else e
-        }
-        commit(JsonObject(r + ("debts" to JsonArray(debts)) + ("recs" to JsonArray(listAt(r, "recs") + rec))))
+        commit(blank(JsonObject(nr), "cat", id, "favs", "bills", "recurring"))
+        cleanPhotos()
     }
 
     /** a part payment (or the last one) on a debt: books the record and remembers how much was paid */
@@ -478,7 +609,7 @@ class Store(private val context: Context) {
                 val total = (o["amount"] as? JsonPrimitive)?.content?.toDoubleOrNull() ?: 0.0
                 val old = (o["pays"] as? JsonArray) ?: JsonArray(emptyList())
                 val sum = old.sumOf { ((it as? JsonObject)?.get("amount") as? JsonPrimitive)?.content?.toDoubleOrNull() ?: 0.0 } + amount
-                val pay = kotlinx.serialization.json.buildJsonObject { put("date", date); put("amount", amount) }
+                val pay = kotlinx.serialization.json.buildJsonObject { put("date", date); put("amount", amount); put("rec", rec.text("id")); rec["amount"]?.let { put("recAmt", it) } }
                 JsonObject(o + ("pays" to JsonArray(old + pay)) + ("paid" to kotlinx.serialization.json.JsonPrimitive(sum >= total - 0.005)))
             } else e
         }
@@ -492,17 +623,18 @@ class Store(private val context: Context) {
         commit(JsonObject(r + ("recs" to JsonArray(kept))))
     }
 
-    /** pay a bill: book an expense and mark this period paid */
-    fun payBill(billId: String, key: String, rec: JsonObject) {
+    /** pay a bill: book an expense and mark this month paid. Without a record it only marks the month (already paid elsewhere). */
+    fun payBill(billId: String, key: String, rec: JsonObject?) {
         val r = root ?: return
         val bills = listAt(r, "bills").map { e ->
             val o = e as? JsonObject
             if (o != null && (o["id"] as? JsonPrimitive)?.content == billId) {
                 val paid = (o["paid"] as? JsonArray) ?: JsonArray(emptyList())
-                JsonObject(o + ("paid" to JsonArray(paid + kotlinx.serialization.json.JsonPrimitive(key))))
+                val by = (o["paidBy"] as? JsonObject) ?: JsonObject(emptyMap())
+                JsonObject(o + ("paid" to JsonArray(paid + JsonPrimitive(key))) + (if (rec == null) emptyMap() else mapOf("paidBy" to JsonObject(by + (key to JsonPrimitive(rec.text("id")))))))
             } else e
         }
-        commit(JsonObject(r + ("bills" to JsonArray(bills)) + ("recs" to JsonArray(listAt(r, "recs") + rec))))
+        commit(JsonObject(r + ("bills" to JsonArray(bills)) + ("recs" to JsonArray(listAt(r, "recs") + listOfNotNull(rec)))))
     }
 
     /** set (or with null remove) one category limit for a month */

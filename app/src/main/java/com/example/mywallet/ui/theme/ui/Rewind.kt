@@ -40,9 +40,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,9 +57,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,6 +68,7 @@ import com.example.mywallet.data.money
 import com.example.mywallet.data.rateOf
 import com.example.mywallet.data.todayDn
 import com.example.mywallet.data.todayStr
+import com.example.mywallet.data.ymAdd
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
@@ -115,6 +111,7 @@ private fun Sub(t: String) = Text(t, style = MwTs(color = Color.White.copy(alpha
 
 @Composable
 fun RecapScreen(s: AppState, onClose: () -> Unit) {
+    BarIcons(false)
     BackHandler { onClose() }
     val nowYm = todayStr().take(7)
     var ym by remember { mutableStateOf(nowYm) }
@@ -242,7 +239,7 @@ fun RecapScreen(s: AppState, onClose: () -> Unit) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(44.dp).clip(MwCircle).background(Color.White.copy(alpha = 0.18f)).clickable { ym = ymAdd(ym, -1) }, contentAlignment = Alignment.Center) { MwIcon("back", Color.White, 20.dp, weight = 2f) }
                                 Text(monthLabel(ym), Modifier.padding(horizontal = 16.dp), style = MwTs(color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold))
-                                if (ym < nowYm) Box(Modifier.size(44.dp).clip(MwCircle).background(Color.White.copy(alpha = 0.18f)).clickable { ym = ymAdd(ym, 1) }, contentAlignment = Alignment.Center) { MwIcon("back", Color.White, 20.dp, Modifier.rotate(180f), weight = 2f) }
+                                if (ym < nowYm) Box(Modifier.size(44.dp).clip(MwCircle).background(Color.White.copy(alpha = 0.18f)).clickable { ym = ymAdd(ym, 1) }, contentAlignment = Alignment.Center) { MwIcon("back", Color.White, 20.dp, Modifier.rotate(180f), weight = 2f, desc = "Next") }
                             }
                         }
                         Spacer(Modifier.height(18.dp))
@@ -255,14 +252,14 @@ fun RecapScreen(s: AppState, onClose: () -> Unit) {
                         Spacer(Modifier.height(10.dp))
                         Reveal(400) { Sub("There are no expenses in " + monthLabel(ym) + ". Pick another month from the first slide.") }
                         Spacer(Modifier.height(24.dp))
-                        Reveal(700) { GhostButton("Close", Modifier.fillMaxWidth()) { onClose() } }
+                        Reveal(700) { GhostButton("Close", Modifier.fillMaxWidth(), Color.White) { onClose() } }
                     }
                     "spent" -> {
                         Kicker("You spent")
                         val v = countTo(ex.toFloat())
                         Spacer(Modifier.height(8.dp))
                         val txt = s.money(v.toDouble())
-                        Text(txt, maxLines = 1, style = numStyle(if (txt.length > 10) 44f else 62f))
+                        Text(txt, maxLines = 1, style = numStyle(if (txt.length > 10) 44f else 62f, Color.White))
                         Spacer(Modifier.height(14.dp))
                         Reveal(1200) {
                             Sub(
@@ -310,14 +307,14 @@ fun RecapScreen(s: AppState, onClose: () -> Unit) {
                         val v = countTo(((big?.amount ?: 0.0) * (if (big != null) s.rateOf(big.acct) else 1.0)).toFloat())
                         Spacer(Modifier.height(8.dp))
                         val txt = s.money(v.toDouble())
-                        Text(txt, maxLines = 1, style = numStyle(if (txt.length > 10) 44f else 62f))
+                        Text(txt, maxLines = 1, style = numStyle(if (txt.length > 10) 44f else 62f, Color.White))
                         Spacer(Modifier.height(14.dp))
                         Reveal(1200) { Sub((big?.note?.ifBlank { null } ?: s.cat(big?.cat ?: "")?.name ?: "Expense") + " on " + (big?.date?.let { fmtDate(it) } ?: "")) }
                     }
                     "days" -> {
                         Kicker("No-spend days")
                         val v = countTo(quiet.toFloat(), 1100)
-                        Text(Math.round(v).toString(), style = numStyle(110f))
+                        Text(Math.round(v).toString(), style = numStyle(110f, Color.White))
                         Reveal(900) {
                             Column {
                                 Sub("out of $days day${if (days == 1L) "" else "s"} you spent nothing.")
@@ -353,7 +350,7 @@ fun RecapScreen(s: AppState, onClose: () -> Unit) {
                         Spacer(Modifier.height(20.dp))
                         BigButton("Done", Color.White, Color(0xFF14183A)) { onClose() }
                         Spacer(Modifier.height(10.dp))
-                        GhostButton("Watch again", Modifier.fillMaxWidth()) { idx = 0 }
+                        GhostButton("Watch again", Modifier.fillMaxWidth(), Color.White) { idx = 0 }
                     }
                 }
             }

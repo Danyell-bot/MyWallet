@@ -9,7 +9,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.example.mywallet"
-            android:targetClass="com.example.mywallet.MainActivity">
+            android:targetClass="com.example.mywallet.NativeActivity">
             <extra android:name="add" android:value="expense" />
         </intent>
     </shortcut>
@@ -22,7 +22,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.example.mywallet"
-            android:targetClass="com.example.mywallet.MainActivity">
+            android:targetClass="com.example.mywallet.NativeActivity">
             <extra android:name="add" android:value="income" />
         </intent>
     </shortcut>

@@ -1,10 +1,7 @@
 package com.example.mywallet.ui
 
-import android.widget.Toast
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -13,18 +10,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,9 +33,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
+import com.example.mywallet.data.spentIn
+import com.example.mywallet.data.ymAdd
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,14 +61,9 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-val PAL: List<Color> get() = listOf(MW.Accent, Color(0xFF7BB8FF), Color(0xFFFFCB7A), Color(0xFFB9A6FF), Color(0xFFFF9FB0), Color(0xFF8CFFC0), Color(0xFFFF8A5A), Color(0xFF6EE7F9))
+val PAL: List<Color> get() = listOf(MW.Accent, MW.Sky, MW.Amber, MW.Violet, MW.Rose, Color(0xFF8CFFC0), Color(0xFFFF8A5A), Color(0xFF6EE7F9))
 
 /* ---------- month helpers ---------- */
-fun ymAdd(ym: String, d: Int): String {
-    val total = ym.take(4).toInt() * 12 + (ym.drop(5).toInt() - 1) + d
-    val y = Math.floorDiv(total, 12); val m = Math.floorMod(total, 12) + 1
-    return "%04d-%02d".format(y, m)
-}
 fun monthStart(ym: String) = dn("$ym-01")
 fun monthEnd(ym: String) = dn(ymAdd(ym, 1) + "-01") - 1
 fun monthLabel(ym: String): String {
@@ -88,15 +75,13 @@ private fun shortMon(ym: String): String {
     return f.format(Date(monthStart(ym) * 86400000L))
 }
 fun AppState.sumMonth(ym: String, type: String) = recs.filter { it.type == type && it.date.startsWith(ym) }.sumOf { it.amount * rateOf(it.acct) }
-private fun AppState.spentIn(ym: String, catId: String) = recs.filter { it.type == "expense" && it.cat == catId && it.date.startsWith(ym) }.sumOf { it.amount * rateOf(it.acct) }
-private fun toast(ctx: android.content.Context, m: String) = Toast.makeText(ctx, m, Toast.LENGTH_SHORT).show()
 
 @Composable
 fun MonthNav(ym: String, onChange: (String) -> Unit, label: String = monthLabel(ym), step: Int = 1) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(42.dp).glass(MwCircle).clickable { onChange(ymAdd(ym, -step)) }, contentAlignment = Alignment.Center) { MwIcon("back", Color.White, 20.dp, weight = 2f) }
-        Text(label, Modifier.weight(1f), textAlign = TextAlign.Center, style = MwTs(color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold))
-        Box(Modifier.size(42.dp).glass(MwCircle).clickable { onChange(ymAdd(ym, step)) }, contentAlignment = Alignment.Center) { MwIcon("back", Color.White, 20.dp, Modifier.rotate(180f), weight = 2f) }
+        Box(Modifier.size(42.dp).glass(MwCircle).clickable { onChange(ymAdd(ym, -step)) }, contentAlignment = Alignment.Center) { MwIcon("back", MW.Ink, 20.dp, weight = 2f, desc = "Previous") }
+        Text(label, Modifier.weight(1f), textAlign = TextAlign.Center, style = MwTs(color = MW.Ink, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold))
+        Box(Modifier.size(42.dp).glass(MwCircle).clickable { onChange(ymAdd(ym, step)) }, contentAlignment = Alignment.Center) { MwIcon("back", MW.Ink, 20.dp, Modifier.rotate(180f), weight = 2f, desc = "Next") }
     }
 }
 
@@ -109,7 +94,7 @@ fun AnalysisScreen(s: AppState, onClose: () -> Unit) {
     var type by remember { mutableStateOf("expense") }
     var donut by remember { mutableStateOf(true) }
     val key = if (year) ym.take(4) else ym
-    val by = s.recs.filter { it.type == type && it.date.startsWith(key) }.groupBy { it.cat }.mapValues { (_, l) -> l.sumOf { it.amount * s.rateOf(it.acct) } }
+    val by = remember(s, type, key) { s.recs.filter { it.type == type && it.date.startsWith(key) }.groupBy { it.cat }.mapValues { (_, l) -> l.sumOf { it.amount * s.rateOf(it.acct) } } }
     val list = by.entries.sortedByDescending { it.value }
     val tot = list.sumOf { it.value }
     val tone = if (type == "expense") MW.Rose else MW.Mint
@@ -150,12 +135,12 @@ fun AnalysisScreen(s: AppState, onClose: () -> Unit) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (donut) { Box(Modifier.size(10.dp).clip(MwCircle).background(PAL[i % 8])); Spacer(Modifier.width(8.dp)) }
-                        GlyphIcon(c?.icon ?: "•", Color.White, 18.dp); Spacer(Modifier.width(8.dp))
-                        Text(c?.name ?: "No category", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold))
+                        GlyphIcon(c?.icon ?: "•", MW.Ink, 18.dp); Spacer(Modifier.width(8.dp))
+                        Text(c?.name ?: "No category", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = MW.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold))
                         Text("${Math.round(e.value / tot * 100)}%", style = MwTs(color = MW.Dim, fontSize = 12.sp)); Spacer(Modifier.width(10.dp))
-                        Text(s.money(e.value), style = MwTs(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum"))
+                        Text(s.money(e.value), style = MwTs(color = MW.Ink, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum"))
                     }
-                    Box(Modifier.fillMaxWidth().height(7.dp).clip(MwCircle).background(Color.White.copy(alpha = 0.1f))) {
+                    Box(Modifier.fillMaxWidth().height(7.dp).clip(MwCircle).background(MW.Ink.copy(alpha = 0.1f))) {
                         Box(Modifier.fillMaxWidth((e.value / list[0].value).toFloat().coerceIn(0.02f, 1f)).height(7.dp).clip(MwCircle).background(PAL[i % 8]))
                     }
                 }
@@ -170,8 +155,8 @@ fun AnalysisScreen(s: AppState, onClose: () -> Unit) {
 fun ColumnScope.TrendsBody(s: AppState) {
     val now = todayStr().take(7)
     val ms = (-5..0).map { ymAdd(now, it) }
-    val ex = ms.map { s.sumMonth(it, "expense") }
-    val inc = ms.map { s.sumMonth(it, "income") }
+    val ex = remember(s, now) { ms.map { s.sumMonth(it, "expense") } }
+    val inc = remember(s, now) { ms.map { s.sumMonth(it, "income") } }
     var sel by remember { mutableStateOf(ms.lastIndex) }
     val mx = maxOf(1.0, (ex + inc).max()) * 1.12
     run {
@@ -192,20 +177,20 @@ fun ColumnScope.TrendsBody(s: AppState) {
                 val w = size.width - 2 * padL; val h = size.height - padT - padB
                 fun x(i: Int) = padL + w * i / (ms.size - 1)
                 fun y(v: Double) = padT + h * (1f - (v / mx).toFloat())
-                listOf(0f, 0.5f, 1f).forEach { f -> drawLine(Color.White.copy(alpha = 0.1f), Offset(padL, padT + h * f), Offset(padL + w, padT + h * f), 1.dp.toPx()) }
-                drawLine(Color.White.copy(alpha = 0.25f), Offset(x(sel), padT), Offset(x(sel), padT + h), 1.dp.toPx())
+                listOf(0f, 0.5f, 1f).forEach { f -> drawLine(MW.Ink.copy(alpha = 0.1f), Offset(padL, padT + h * f), Offset(padL + w, padT + h * f), 1.dp.toPx()) }
+                drawLine(MW.Ink.copy(alpha = 0.25f), Offset(x(sel), padT), Offset(x(sel), padT + h), 1.dp.toPx())
                 fun line(vals: List<Double>, c: Color) {
                     val path = Path()
                     vals.forEachIndexed { i, v -> if (i == 0) path.moveTo(x(i), y(v)) else path.lineTo(x(i), y(v)) }
                     drawPath(path, c, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-                    vals.forEachIndexed { i, v -> drawCircle(c, if (i == sel) 6.dp.toPx() else 4.dp.toPx(), Offset(x(i), y(v))); drawCircle(Color(0xFF060912), 2.dp.toPx(), Offset(x(i), y(v))) }
+                    vals.forEachIndexed { i, v -> drawCircle(c, if (i == sel) 6.dp.toPx() else 4.dp.toPx(), Offset(x(i), y(v))); drawCircle(MW.Bg, 2.dp.toPx(), Offset(x(i), y(v))) }
                 }
                 line(inc, MW.Mint); line(ex, MW.Rose)
-                val paint = android.graphics.Paint().apply { color = android.graphics.Color.argb(170, 255, 255, 255); textSize = 11.sp.toPx(); textAlign = android.graphics.Paint.Align.CENTER; isAntiAlias = true }
+                val paint = android.graphics.Paint().apply { color = MW.Dim.toArgb(); textSize = 11.sp.toPx(); textAlign = android.graphics.Paint.Align.CENTER; isAntiAlias = true }
                 ms.forEachIndexed { i, m -> drawContext.canvas.nativeCanvas.drawText(shortMon(m), x(i), size.height - 6.dp.toPx(), paint) }
             }
-            Row(Modifier.fillMaxWidth().clip(MwShape(16.dp)).background(Color.White.copy(alpha = 0.08f)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(monthLabel(ms[sel]), Modifier.weight(1f), style = MwTs(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold))
+            Row(Modifier.fillMaxWidth().clip(MwShape(16.dp)).background(MW.Ink.copy(alpha = 0.08f)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(monthLabel(ms[sel]), Modifier.weight(1f), style = MwTs(color = MW.Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold))
                 Text("In " + s.money(inc[sel]), style = MwTs(color = MW.Mint, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)); Spacer(Modifier.width(12.dp))
                 Text("Out " + s.money(ex[sel]), style = MwTs(color = MW.Rose, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold))
             }
@@ -213,13 +198,13 @@ fun ColumnScope.TrendsBody(s: AppState) {
         Column(Modifier.fillMaxWidth().glass(MwShape(26.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row { Text("Month", Modifier.weight(1f), style = MwTs(color = MW.Dim, fontSize = 12.sp)); Text("Income", Modifier.width(100.dp), textAlign = TextAlign.End, style = MwTs(color = MW.Dim, fontSize = 12.sp)); Text("Expense", Modifier.width(100.dp), textAlign = TextAlign.End, style = MwTs(color = MW.Dim, fontSize = 12.sp)) }
             ms.forEachIndexed { i, m ->
-                Row { Text(shortMon(m), Modifier.weight(1f), style = MwTs(color = Color.White, fontSize = 14.sp)); Text(s.money(inc[i]), Modifier.width(100.dp), textAlign = TextAlign.End, style = MwTs(color = MW.Mint, fontSize = 13.sp, fontFeatureSettings = "tnum")); Text(s.money(ex[i]), Modifier.width(100.dp), textAlign = TextAlign.End, style = MwTs(color = Color.White, fontSize = 13.sp, fontFeatureSettings = "tnum")) }
+                Row { Text(shortMon(m), Modifier.weight(1f), style = MwTs(color = MW.Ink, fontSize = 14.sp)); Text(s.money(inc[i]), Modifier.width(100.dp), textAlign = TextAlign.End, style = MwTs(color = MW.Mint, fontSize = 13.sp, fontFeatureSettings = "tnum")); Text(s.money(ex[i]), Modifier.width(100.dp), textAlign = TextAlign.End, style = MwTs(color = MW.Ink, fontSize = 13.sp, fontFeatureSettings = "tnum")) }
             }
         }
         Lbl("Insights", Modifier.padding(top = 4.dp))
         val ins = insightsFor(s)
         if (ins.isEmpty()) Text("Add a few more expenses to see insights.", style = MwTs(color = MW.Dim, fontSize = 13.sp))
-        ins.forEach { t -> Row(Modifier.fillMaxWidth().glass(MwShape(22.dp), MW.Amber).padding(16.dp), verticalAlignment = Alignment.CenterVertically) { MwIcon("sparkles", MW.Amber, 20.dp); Spacer(Modifier.width(12.dp)); Text(highlightMoney(t, s.settings.cur, MW.Amber, Color.White), style = MwTs(color = Color.White, fontSize = 14.sp, lineHeight = 20.sp)) } }
+        ins.forEach { t -> Row(Modifier.fillMaxWidth().glass(MwShape(22.dp), MW.Amber).padding(16.dp), verticalAlignment = Alignment.CenterVertically) { MwIcon("sparkles", MW.Amber, 20.dp); Spacer(Modifier.width(12.dp)); Text(highlightMoney(t, s.settings.cur, MW.Amber, MW.Ink), style = MwTs(color = MW.Ink, fontSize = 14.sp, lineHeight = 20.sp)) } }
     }
 }
 
@@ -256,28 +241,28 @@ fun BudgetsScreen(s: AppState, store: Store, onClose: () -> Unit) {
     ToolShell("Budgets", onClose, "New", { adding = true }) {
         MonthNav(ym, { ym = it })
         val left = totB - totS
-        val hot = if (left >= 0) MW.Mint else Color(0xFFFF8FA0)
-        Column(Modifier.fillMaxWidth().glass(MwShape(28.dp), if (left >= 0) MW.Accent else Color(0xFFFF6B81)).padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val hot = if (left >= 0) MW.Mint else MW.Rose
+        Column(Modifier.fillMaxWidth().glass(MwShape(28.dp), if (left >= 0) MW.Accent else MW.Danger).padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Lbl("Spent this month")
             Text(s.money(totS), style = numStyle(40f))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Column(Modifier.weight(1f).clip(MwShape(16.dp)).background(Color.White.copy(alpha = 0.08f)).padding(12.dp)) { Text("Total budget", style = MwTs(color = MW.Dim, fontSize = 11.sp)); Text(s.money(totB), style = MwTs(color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum")) }
+                Column(Modifier.weight(1f).clip(MwShape(16.dp)).background(MW.Ink.copy(alpha = 0.08f)).padding(12.dp)) { Text("Total budget", style = MwTs(color = MW.Dim, fontSize = 11.sp)); Text(s.money(totB), style = MwTs(color = MW.Ink, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum")) }
                 Column(Modifier.weight(1f).clip(MwShape(16.dp)).background(hot.copy(alpha = 0.18f)).padding(12.dp)) { Text(if (left >= 0) "Left" else "Over by", style = MwTs(color = hot, fontSize = 11.sp, fontWeight = FontWeight.Bold)); Text(s.money(Math.abs(left)), style = MwTs(color = hot, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum")) }
             }
         }
         if (ids.isEmpty()) EmptyCard("wallet", "No budget in this month.\nSet a limit on a category, or copy last month's budgets.")
         ids.forEach { id ->
             val c = s.cat(id)!!; val lim = b[id] ?: 0.0; val sp = s.spentIn(ym, id); val pct = if (lim > 0) sp / lim else 0.0; val l = lim - sp
-            val bc = if (pct > 1) Color(0xFFFF6B81) else if (pct >= 0.8) MW.Amber else MW.Accent
+            val bc = if (pct > 1) MW.Danger else if (pct >= 0.8) MW.Amber else MW.Accent
             Column(Modifier.fillMaxWidth().glass(MwShape(24.dp)).clickable { editCat = id }.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(38.dp).clip(MwShape(13.dp)).background(Color.White.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) { GlyphIcon(c.icon, Color.White, 20.dp) }
+                    Box(Modifier.size(38.dp).clip(MwShape(13.dp)).background(MW.Ink.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) { GlyphIcon(c.icon, MW.Ink, 20.dp) }
                     Spacer(Modifier.width(12.dp))
-                    Text(c.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold))
+                    Text(c.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = MW.Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold))
                     Text(s.money(sp) + " / " + s.money(lim), style = MwTs(color = MW.Dim, fontSize = 12.5.sp, fontFeatureSettings = "tnum"))
                 }
-                Box(Modifier.fillMaxWidth().height(8.dp).clip(MwCircle).background(Color.White.copy(alpha = 0.12f))) { Box(Modifier.fillMaxWidth(pct.toFloat().coerceIn(0f, 1f)).height(8.dp).clip(MwCircle).background(bc)) }
-                Text(if (l >= 0) s.money(l) + " left" else "Over by " + s.money(-l), style = MwTs(color = if (l >= 0) MW.Dim else Color(0xFFFF8FA0), fontSize = 12.5.sp, fontWeight = if (l < 0) FontWeight.ExtraBold else FontWeight.Normal))
+                Box(Modifier.fillMaxWidth().height(8.dp).clip(MwCircle).background(MW.Ink.copy(alpha = 0.12f))) { Box(Modifier.fillMaxWidth(pct.toFloat().coerceIn(0f, 1f)).height(8.dp).clip(MwCircle).background(bc)) }
+                Text(if (l >= 0) s.money(l) + " left" else "Over by " + s.money(-l), style = MwTs(color = if (l >= 0) MW.Dim else MW.Rose, fontSize = 12.5.sp, fontWeight = if (l < 0) FontWeight.ExtraBold else FontWeight.Normal))
             }
         }
         GhostButton("Copy budgets from previous month", Modifier.fillMaxWidth(), icon = "repeat") {
@@ -295,7 +280,7 @@ private fun BudgetForm(s: AppState, store: Store, ym: String, edit: String?, onC
     val used = (s.budgets[ym] ?: emptyMap()).keys
     val avail = s.cats.filter { it.type == "expense" && !it.ignored && (it.id !in used || it.id == edit) }
     var cat by remember { mutableStateOf(edit ?: avail.firstOrNull()?.id ?: "") }
-    var limit by remember { mutableStateOf(edit?.let { (s.budgets[ym]?.get(it) ?: 0.0).let { v -> java.math.BigDecimal.valueOf(v).stripTrailingZeros().toPlainString() } } ?: "") }
+    var limit by remember { mutableStateOf(edit?.let { (s.budgets[ym]?.get(it) ?: 0.0).let { v -> fmt(v) } } ?: "") }
     FormPanel(if (edit == null) "New budget" else "Edit budget", onClose) {
         if (avail.isEmpty()) Text("Every category already has a budget this month.", style = MwTs(color = MW.Dim, fontSize = 14.sp))
         else {
@@ -307,7 +292,7 @@ private fun BudgetForm(s: AppState, store: Store, ym: String, edit: String?, onC
                 else { store.setBudget(ym, cat, v); onClose() }
             }
         }
-        if (edit != null) GhostButton("Remove this budget", Modifier.fillMaxWidth(), Color(0xFFFF8FA0), "trash") { store.setBudget(ym, edit, null); onClose() }
+        if (edit != null) GhostButton("Remove this budget", Modifier.fillMaxWidth(), MW.Rose, "trash") { store.setBudget(ym, edit, null); onClose() }
     }
 }
 
@@ -329,7 +314,7 @@ fun StreakScreen(s: AppState, onClose: () -> Unit) {
             if (st > 0 && !lit) Text("Log something today to keep your flame lit.", Modifier.padding(top = 6.dp), textAlign = TextAlign.Center, style = MwTs(color = MW.Amber, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold))
             if (next != null) {
                 Spacer(Modifier.height(8.dp))
-                Box(Modifier.fillMaxWidth().height(8.dp).clip(MwCircle).background(Color.White.copy(alpha = 0.14f))) {
+                Box(Modifier.fillMaxWidth().height(8.dp).clip(MwCircle).background(MW.Ink.copy(alpha = 0.14f))) {
                     Box(Modifier.fillMaxWidth(((st - prev).toFloat() / (next - prev)).coerceIn(0f, 1f)).height(8.dp).clip(MwCircle).background(Brush.horizontalGradient(listOf(MW.Amber, MW.Rose))))
                 }
                 Text("${next - st} more day" + (if (next - st == 1) "" else "s") + " to ${FLAME_NAMES[real + 1]}", style = MwTs(color = MW.Amber, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold))
@@ -344,9 +329,9 @@ fun StreakScreen(s: AppState, onClose: () -> Unit) {
                     Column(Modifier.weight(1f).glass(MwShape(20.dp), if (on) MW.Amber else null).padding(vertical = 12.dp, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Box(contentAlignment = Alignment.Center) {
                             FlameIcon(t, 64.dp, locked = !on)
-                            if (!on) MwIcon("lock", Color.White.copy(alpha = 0.55f), 24.dp, weight = 2f)
+                            if (!on) MwIcon("lock", MW.Ink.copy(alpha = 0.55f), 24.dp, weight = 2f)
                         }
-                        Text(FLAME_NAMES[t].removeSuffix(" flame"), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = if (on) Color.White else MW.Faint, fontSize = 11.5.sp, fontWeight = FontWeight.Bold))
+                        Text(FLAME_NAMES[t].removeSuffix(" flame"), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = if (on) MW.Ink else MW.Faint, fontSize = 11.5.sp, fontWeight = FontWeight.Bold))
                         Text(FLAME_DAYS[t].toString() + "d", style = MwTs(color = if (on) MW.Mint else MW.Dim, fontSize = 11.sp))
                     }
                 }

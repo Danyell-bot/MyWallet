@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,9 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,7 +60,7 @@ private fun dt(ctx: Context, m: String) = Toast.makeText(ctx, m, Toast.LENGTH_SH
 @Composable
 private fun DevCard(title: String, sub: String? = null, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().glass(MwShape(24.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(title, style = MwTs(color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold))
+        Text(title, style = MwTs(color = MW.Ink, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold))
         if (sub != null) Text(sub, style = MwTs(color = MW.Dim, fontSize = 12.5.sp, lineHeight = 18.sp))
         content()
     }
@@ -148,7 +144,7 @@ fun DevScreen(s: AppState, store: Store, onClose: () -> Unit, onOpen: (String) -
         DevCard("Streak and flames", "Your real streak is ${s.streak()} days. Tap a flame to play its New Day moment.") {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FLAME_DAYS.forEachIndexed { i, d ->
-                    Column(Modifier.clip(MwShape(16.dp)).background(Color.White.copy(alpha = 0.07f)).clickableNoRipple { onCelebrate(maxOf(0, d - 1), maxOf(1, d)) }.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.clip(MwShape(16.dp)).background(MW.Ink.copy(alpha = 0.07f)).clickableNoRipple { onCelebrate(maxOf(0, d - 1), maxOf(1, d)) }.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         FlameIcon(i, 52.dp)
                         Text(if (d == 0) "Cold" else d.toString() + "d", style = MwTs(color = MW.Dim, fontSize = 11.sp, fontWeight = FontWeight.Bold))
                     }
@@ -191,11 +187,11 @@ fun DevScreen(s: AppState, store: Store, onClose: () -> Unit, onOpen: (String) -
         DevCard("Palettes", "Tap to switch. Everything should change color. Current: " + MwTheme.palette.name + " / theme: " + MwStyle.cur.name) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PALETTES.forEach { p ->
-                    Column(Modifier.clip(MwShape(14.dp)).background(Color.White.copy(alpha = 0.07f)).clickableNoRipple { store.updateSettings(mapOf("palette" to JsonPrimitive(p.id))) }.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.clip(MwShape(14.dp)).background(MW.Ink.copy(alpha = 0.07f)).clickableNoRipple { store.updateSettings(mapOf("palette" to JsonPrimitive(p.id))) }.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(Modifier.width(70.dp).clip(MwShape(8.dp))) {
                             listOf(p.c1, p.c2, p.c3).forEach { c -> Box(Modifier.weight(1f).size(10.dp, 22.dp).background(c)) }
                         }
-                        Text(p.name, maxLines = 1, style = MwTs(color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
+                        Text(p.name, maxLines = 1, style = MwTs(color = MW.Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
                     }
                 }
             }
@@ -307,7 +303,7 @@ fun DevScreen(s: AppState, store: Store, onClose: () -> Unit, onOpen: (String) -
                 "Confetti" to { Fx.fire(null) },
                 "Banner" to { Fx.say("This is a test message") },
                 "Test notification" to {
-                    val m = GentleReminders.message(s)
+                    val m = GentleReminders.message(s, store.lockOn())
                     GentleReminders.show(ctx, m.first, m.second)
                 },
             )
@@ -325,7 +321,7 @@ fun DevScreen(s: AppState, store: Store, onClose: () -> Unit, onOpen: (String) -
             }
             FChips("Chips", listOf(opt("a", "First"), opt("b", "Second"), opt("c", "Third")), chip, { chip = it })
             ToggleRow("Toggle row", "A switch with a short description.", demoOn) { demoOn = it }
-            ItemRow("🍜", "Item row", "With a subtitle and a trailing amount", trailing = { Text("₱120.00", style = MwTs(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)) }) { dt(ctx, "Row tapped") }
+            ItemRow("🍜", "Item row", "With a subtitle and a trailing amount", trailing = { Text("₱120.00", style = MwTs(color = MW.Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)) }) { dt(ctx, "Row tapped") }
             EmptyCard("sparkles", "An empty card looks like this.")
             Btns("Open bottom panel" to { demoForm = true }, "Open confirm dialog" to { demoConfirm = true }, if (showIcons) ("Hide icons" to { showIcons = false }) else ("Show all icons" to { showIcons = true }))
             if (showIcons) {
@@ -333,7 +329,7 @@ fun DevScreen(s: AppState, store: Store, onClose: () -> Unit, onOpen: (String) -
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         row.forEach { n ->
                             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                MwIcon(n, Color.White, 26.dp)
+                                MwIcon(n, MW.Ink, 26.dp)
                                 Text(n, maxLines = 1, style = MwTs(color = MW.Faint, fontSize = 9.sp))
                             }
                         }
@@ -349,7 +345,10 @@ fun DevScreen(s: AppState, store: Store, onClose: () -> Unit, onOpen: (String) -
             )
             Btns("Copy data as JSON" to {
                 val t = store.exportJson() ?: ""
-                (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("MyWallet data", t))
+                (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("MyWallet data", t).apply {
+                    // keeps it out of the clipboard preview and keyboard history
+                    description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                })
                 dt(ctx, "Copied (${t.length / 1024} KB)")
             })
         }

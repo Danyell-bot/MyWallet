@@ -20,6 +20,8 @@ object LaunchBus {
     var range: String? by mutableStateOf(null)
     /** developer mode: lock the app now */
     var lockNow: Boolean by mutableStateOf(false)
+    /** the camera or a file picker is open on purpose: allow a longer trip before locking */
+    var trip = false
 }
 
 /** Home-screen widget for the native app: total balance, safe to spend, and a + button. */
@@ -29,9 +31,9 @@ class MwWidget : AppWidgetProvider() {
     companion object {
         private const val PREFS = "mw_widget"
 
-        /** called by the app whenever data changes: remembers the two numbers and redraws the widget */
-        fun push(c: Context, total: String, safe: String, hide: Boolean) {
-            c.getSharedPreferences(PREFS, 0).edit().putString("total", total).putString("safe", safe).putBoolean("hide", hide).apply()
+        /** called by the app whenever data changes: remembers the two numbers (null = forget them) and redraws the widget */
+        fun push(c: Context, total: String?, safe: String?) {
+            c.getSharedPreferences(PREFS, 0).edit().clear().putString("total", total).putString("safe", safe).apply()
             refresh(c)
         }
 
@@ -50,11 +52,10 @@ class MwWidget : AppWidgetProvider() {
 
         private fun update(c: Context, m: AppWidgetManager, id: Int) {
             val p = c.getSharedPreferences(PREFS, 0)
-            val hide = p.getBoolean("hide", false)
             val total = p.getString("total", null)
             val v = RemoteViews(c.packageName, R.layout.widget_ipon)
-            v.setTextViewText(R.id.w_total, if (total == null) "Open MyWallet" else if (hide) "Hidden" else total)
-            v.setTextViewText(R.id.w_safe, if (total == null || hide) "" else "Safe today: " + (p.getString("safe", "") ?: ""))
+            v.setTextViewText(R.id.w_total, total ?: "Open MyWallet")
+            v.setTextViewText(R.id.w_safe, if (total == null) "" else "Safe today: " + (p.getString("safe", "") ?: ""))
             v.setOnClickPendingIntent(R.id.w_root, open(c, null, 10))
             v.setOnClickPendingIntent(R.id.w_add, open(c, "expense", 11))
             m.updateAppWidget(id, v)

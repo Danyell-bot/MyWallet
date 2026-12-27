@@ -13,9 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,18 +32,17 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mywallet.data.Account
 import com.example.mywallet.data.AppState
 import com.example.mywallet.data.BankInfo
+import androidx.compose.ui.graphics.toArgb
 import com.example.mywallet.data.Rec
 import com.example.mywallet.data.cat
 import com.example.mywallet.data.civilFromDays
 import com.example.mywallet.data.dn
-import com.example.mywallet.data.fromDn
 import com.example.mywallet.data.money
 import com.example.mywallet.data.series
 import com.example.mywallet.data.todayDn
@@ -68,8 +64,8 @@ private fun niceMax(v: Double): Double {
 }
 
 private fun compact(v: Double): String =
-    if (v >= 1e6) (if (v % 1e6 == 0.0) (v / 1e6).toInt().toString() else "%.1f".format(v / 1e6)) + "M"
-    else if (v >= 1e3) (if (v % 1e3 == 0.0) (v / 1e3).toInt().toString() else "%.1f".format(v / 1e3)) + "k"
+    if (v >= 1e6) (if (v % 1e6 == 0.0) (v / 1e6).toInt().toString() else String.format(java.util.Locale.US, "%.1f", v / 1e6)) + "M"
+    else if (v >= 1e3) (if (v % 1e3 == 0.0) (v / 1e3).toInt().toString() else String.format(java.util.Locale.US, "%.1f", v / 1e3)) + "k"
     else Math.round(v).toString()
 
 /* ============================ CHART ============================ */
@@ -93,7 +89,7 @@ fun BankChart(s: AppState, a: Account, c: BankInfo) {
         val i = sel
         Text(
             if (i != null && !vals[i].isNaN()) shortDate(p.start + i) + ": " + s.money(vals[i]) + (if (isAvg) " · avg " + s.money(avgs[i]) else "") else "Tap a bar to see that day",
-            style = MwTs(color = if (i != null) Color.White else MW.Faint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+            style = MwTs(color = if (i != null) MW.Ink else MW.Faint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
         )
         Canvas(
             Modifier.fillMaxWidth().height(230.dp).pointerInput(n) {
@@ -109,10 +105,10 @@ fun BankChart(s: AppState, a: Account, c: BankInfo) {
             val bw = pw / n
             fun y(v: Double) = (mt + ph - (max(0.0, v) / vmax) * ph).toFloat()
             fun cx(i: Int) = ml + bw * i + bw / 2
-            val paint = Paint().apply { color = android.graphics.Color.argb(150, 255, 255, 255); textSize = 10.sp.toPx(); isAntiAlias = true }
+            val paint = Paint().apply { color = MW.Faint.toArgb(); textSize = 10.sp.toPx(); isAntiAlias = true }
             for (k in 0..4) {
                 val tv = vmax * k / 4
-                drawLine(Color.White.copy(alpha = 0.12f), Offset(ml, y(tv)), Offset(size.width - mr, y(tv)), 1f)
+                drawLine(MW.Ink.copy(alpha = 0.12f), Offset(ml, y(tv)), Offset(size.width - mr, y(tv)), 1f)
                 paint.textAlign = Paint.Align.RIGHT
                 drawContext.canvas.nativeCanvas.drawText(compact(tv), ml - 6.dp.toPx(), y(tv) + 4.dp.toPx(), paint)
             }
@@ -122,16 +118,16 @@ fun BankChart(s: AppState, a: Account, c: BankInfo) {
                 if (v.isNaN() || v <= 0) continue
                 val top = y(v)
                 val below = v < c.min
-                val col = if (sel == k) Color.White else if (below) Color(0xFFFF8FA0) else MW.Accent
+                val col = if (sel == k) MW.Ink else if (below) MW.Rose else MW.Accent
                 drawRoundRect(col.copy(alpha = 0.9f), Offset(cx(k) - barW / 2, top), Size(barW, mt + ph - top), CornerRadius(minOf(3f, barW / 2)))
             }
-            drawLine(Color.White.copy(alpha = 0.7f), Offset(ml, y(c.min)), Offset(size.width - mr, y(c.min)), 2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f)))
+            drawLine(MW.Ink.copy(alpha = 0.7f), Offset(ml, y(c.min)), Offset(size.width - mr, y(c.min)), 2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f)))
             if (isAvg) {
                 val path = Path(); var started = false; var lastK = -1
                 for (k in 0 until n) if (!avgs[k].isNaN()) { val px = cx(k); val py = y(avgs[k]); if (!started) { path.moveTo(px, py); started = true } else path.lineTo(px, py); lastK = k }
                 if (started) {
-                    drawPath(path, Color(0xFFFFE08A), style = Stroke(3f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                    drawCircle(Color(0xFFFFE08A), 6f, Offset(cx(lastK), y(avgs[lastK])))
+                    drawPath(path, MW.Amber, style = Stroke(3f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    drawCircle(MW.Amber, 6f, Offset(cx(lastK), y(avgs[lastK])))
                 }
             }
             paint.textAlign = Paint.Align.LEFT
@@ -143,8 +139,8 @@ fun BankChart(s: AppState, a: Account, c: BankInfo) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             @Composable fun key(col: Color, label: String) { Box(Modifier.size(9.dp).clip(MwCircle).background(col)); Spacer(Modifier.size(5.dp)); Text(label, style = MwTs(color = MW.Dim, fontSize = 11.5.sp)) }
-            key(MW.Accent, "Balance"); key(Color(0xFFFF8FA0), "Below min")
-            if (isAvg) key(Color(0xFFFFE08A), "Average")
+            key(MW.Accent, "Balance"); key(MW.Rose, "Below min")
+            if (isAvg) key(MW.Amber, "Average")
         }
         Text("Minimum " + s.money(c.min) + " (dashed line)", style = MwTs(color = MW.Faint, fontSize = 12.sp))
     }
@@ -159,7 +155,7 @@ fun BankWhatIf(s: AppState, a: Account, c: BankInfo) {
     var amt by remember { mutableStateOf("") }
     var date by remember { mutableStateOf(todayStr()) }
     Column(Modifier.fillMaxWidth().glass(MwShape(26.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("What if", style = MwTs(color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold))
+        Text("What if", style = MwTs(color = MW.Ink, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold))
         Text("Type an amount and see where this period would end up if nothing else changes.", style = MwTs(color = MW.Dim, fontSize = 13.sp, lineHeight = 18.sp))
         FChips("", listOf(opt("out", "Spend"), opt("in", "Deposit")), dir, { dir = it }, scroll = false)
         FText("Amount", amt, { amt = it }, "0", decimal = true)
@@ -180,8 +176,8 @@ fun BankWhatIf(s: AppState, a: Account, c: BankInfo) {
         else -> { val m = bals.lastOrNull() ?: c.cur; Triple(m, "Balance on last day", m >= c.min) }
     }
     val gap = measure - c.min
-    val hot = if (ok) MW.Mint else Color(0xFFFF8FA0)
-    Column(Modifier.fillMaxWidth().glass(MwShape(26.dp), if (ok) MW.Accent else Color(0xFFFF6B81)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val hot = if (ok) MW.Mint else MW.Rose
+    Column(Modifier.fillMaxWidth().glass(MwShape(26.dp), if (ok) MW.Accent else MW.Danger).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Lbl(label, Modifier.weight(1f))
             Box(Modifier.clip(MwShape(99.dp)).background(hot.copy(alpha = 0.25f)).padding(horizontal = 10.dp, vertical = 4.dp)) {
@@ -193,7 +189,7 @@ fun BankWhatIf(s: AppState, a: Account, c: BankInfo) {
             if (ok) s.money(kotlin.math.abs(gap)) + " above the " + s.money(c.min) + " minimum." else s.money(kotlin.math.abs(gap)) + " under the " + s.money(c.min) + " minimum. A " + s.money(cfg.fee) + " charge may apply.",
             style = MwTs(color = MW.Dim, fontSize = 13.5.sp, lineHeight = 19.sp),
         )
-        Row { Text("Balance on " + shortDate(dd), Modifier.weight(1f), style = MwTs(color = Color.White, fontSize = 14.sp)); Text(s.money(c.cur + signed), style = MwTs(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)) }
+        Row { Text("Balance on " + shortDate(dd), Modifier.weight(1f), style = MwTs(color = MW.Ink, fontSize = 14.sp)); Text(s.money(c.cur + signed), style = MwTs(color = MW.Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)) }
         if (!ok && cfg.rule != "daily") {
             val fix = if (cfg.rule == "avg") ceil(kotlin.math.abs(gap) * nDays / (p.end - dd + 1)) else kotlin.math.abs(gap)
             Row { Text("Deposit to fix it", Modifier.weight(1f), style = MwTs(color = MW.Amber, fontSize = 14.sp, fontWeight = FontWeight.Bold)); Text(s.money(fix), style = MwTs(color = MW.Amber, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)) }
@@ -218,8 +214,8 @@ fun BankEntries(s: AppState, a: Account, onRecord: (String, String) -> Unit, onE
         val tag = if (r.type == "check") "Check" else if (incoming) "In" else "Out"
         val icon = if (r.type == "transfer") "⇄" else if (r.type == "check") "⚖" else s.cat(r.cat)?.icon ?: if (incoming) "+" else "−"
         ItemRow(
-            icon, fmtDate(r.date), tag + (if (r.note.isNotBlank()) " · " + r.note else ""), MW.Dim, if (r.type == "check") MW.Amber else if (incoming) MW.Accent else Color.White,
-            trailing = { Text((if (r.type == "check") "= " else "") + s.money(v), style = MwTs(color = if (r.type == "check") MW.Amber else if (incoming) MW.Mint else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)) },
+            icon, fmtDate(r.date), tag + (if (r.note.isNotBlank()) " · " + r.note else ""), MW.Dim, if (r.type == "check") MW.Amber else if (incoming) MW.Accent else MW.Ink,
+            trailing = { Text((if (r.type == "check") "= " else "") + s.money(v), style = MwTs(color = if (r.type == "check") MW.Amber else if (incoming) MW.Mint else MW.Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)) },
         ) { onEdit(r) }
     }
     if (es.size > 80) Text("Showing the latest 80 of ${es.size}. Older ones are in Search.", style = MwTs(color = MW.Faint, fontSize = 12.sp))

@@ -9,22 +9,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,6 +28,11 @@ import com.example.mywallet.data.Store
 import com.example.mywallet.data.acc
 import com.example.mywallet.data.cat
 import com.example.mywallet.data.money
+import com.example.mywallet.data.rateOf
+import com.example.mywallet.data.unmasked
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.mywallet.data.todayStr
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -49,7 +48,7 @@ private fun csvCell(v: String): String = if (v.any { it == ',' || it == '"' || i
 
 /** all records as CSV text (same columns as the web app, so it can be read back in) */
 fun csvOf(s: AppState): String {
-    val sb = StringBuilder("﻿")
+    val sb = StringBuilder("\uFEFF")
     sb.append("Date,Type,Account,To account,Category,Amount,Currency,Note\r\n")
     s.recs.sortedWith(compareBy({ it.date }, { it.ts })).forEach { r ->
         val a = s.acc(r.acct)
@@ -64,7 +63,7 @@ fun csvOf(s: AppState): String {
 }
 
 fun parseCsv(text: String): List<List<String>> {
-    val t = text.removePrefix("﻿")
+    val t = text.removePrefix("\uFEFF")
     val first = t.lineSequence().firstOrNull() ?: ""
     val delim = listOf(',', ';', '\t').maxByOrNull { d -> first.count { it == d } } ?: ','
     val rows = ArrayList<List<String>>()
@@ -86,7 +85,7 @@ fun parseCsv(text: String): List<List<String>> {
     return rows.filter { r -> r.any { it.isNotBlank() } }
 }
 
-private fun parseDate(raw: String, ord: String): String? {
+internal fun parseDate(raw: String, ord: String): String? {
     val t = raw.trim().substringBefore('T').substringBefore(' ')
     val p = t.split('-', '/', '.')
     if (p.size < 3) return null
@@ -98,14 +97,15 @@ private fun parseDate(raw: String, ord: String): String? {
     else if (ord == "dmy") { d = a; m = b; y = if (c < 100) 2000 + c else c }
     else { m = a; d = b; y = if (c < 100) 2000 + c else c }
     if (m !in 1..12 || d !in 1..31 || y < 1970) return null
-    return String.format(java.util.Locale.US, "%04d-%02d-%02d", y, m, d)
+    val s = String.format(java.util.Locale.US, "%04d-%02d-%02d", y, m, d)
+    return s.takeIf { com.example.mywallet.data.fromDn(com.example.mywallet.data.dn(it)) == it }    // no February 31st
 }
 
-private fun parseAmount(raw: String): Double? {
-    val cleaned = raw.replace(Regex("[^0-9.\\-()]"), "")
+internal fun parseAmount(raw: String): Double? {
+    val cleaned = raw.replace(Regex("[^0-9.,\\-()]"), "")
     if (cleaned.isEmpty()) return null
     val neg = cleaned.contains("-") || cleaned.startsWith("(")
-    val v = cleaned.replace("-", "").replace("(", "").replace(")", "").toDoubleOrNull() ?: return null
+    val v = plainNumber(cleaned.replace(Regex("[-()]"), "")).toDoubleOrNull()?.takeIf { it <= 1e12 } ?: return null
     return if (neg) -v else v
 }
 
@@ -236,7 +236,7 @@ private fun CsvImportForm(s: AppState, store: Store, onClose: () -> Unit) {
             Column(Modifier.fillMaxWidth().glass(MwShape(20.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (plan == null) Text("Pick the date and amount columns.", style = MwTs(color = MW.Dim, fontSize = 13.sp))
                 else {
-                    Text("${plan.recs.size} record" + (if (plan.recs.size == 1) "" else "s") + " ready", style = MwTs(color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold))
+                    Text("${plan.recs.size} record" + (if (plan.recs.size == 1) "" else "s") + " ready", style = MwTs(color = MW.Ink, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold))
                     val extra = ArrayList<String>()
                     if (plan.recs.isNotEmpty()) extra.add(fmtDate(plan.first) + " to " + fmtDate(plan.last))
                     if (plan.newAcc.isNotEmpty()) extra.add("${plan.newAcc.size} new account" + (if (plan.newAcc.size == 1) "" else "s"))
@@ -275,48 +275,50 @@ fun BackupScreen(s: AppState, store: Store, onClose: () -> Unit) {
     var wipe by remember { mutableStateOf(false) }
     var savePw by remember { mutableStateOf("") }
 
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    /** write a file the person picked a place for; false when it could not be written */
+    suspend fun writeTo(uri: android.net.Uri, make: () -> ByteArray): Int? = withContext(Dispatchers.Default) {
+        try {
+            val b = make()
+            val o = ctx.contentResolver.openOutputStream(uri, "wt")
+            if (b.isEmpty() || o == null) null else { o.use { it.write(b) }; b.size }
+        } catch (e: Exception) { null }
+    }
     val exportJson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        if (uri != null) {
-            try {
-                val bytes = store.backupBytes(savePw)
-                ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
-                store.setTopLive("lastBackup", JsonPrimitive(System.currentTimeMillis()))
-                tst(ctx, "Backup saved (${bytes.size / 1024} KB)")
-            } catch (e: Exception) { tst(ctx, "Could not save the backup") }
-            savePw = ""
+        val pw = savePw; savePw = ""
+        if (uri != null) scope.launch {
+            busy = true
+            val size = writeTo(uri) { store.backupBytes(pw) }
+            busy = false
+            if (size == null) tst(ctx, "Could not save the backup")
+            else { store.setTopLive("lastBackup", JsonPrimitive(System.currentTimeMillis())); tst(ctx, "Backup saved (${size / 1024} KB)") }
         }
     }
     val pickJson = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            try {
-                val t = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                if (t != null) { restorePw = ""; restoreBytes = t }
-            } catch (e: Exception) { tst(ctx, "Could not open that file") }
-        }
+        if (uri != null) try {
+            val t = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (t != null) { restorePw = ""; restoreBytes = t }
+        } catch (e: Exception) { tst(ctx, "Could not open that file") }
     }
     val exportCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        if (uri != null) {
-            try {
-                ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(csvOf(s).toByteArray(Charsets.UTF_8)) }
-                tst(ctx, "CSV saved")
-            } catch (e: Exception) { tst(ctx, "Could not save the file") }
-        }
+        if (uri != null) scope.launch { tst(ctx, if (writeTo(uri) { csvOf(s).toByteArray(Charsets.UTF_8) } != null) "CSV saved" else "Could not save the file") }
     }
     val age = if (s.lastBackup > 0) ((System.currentTimeMillis() - s.lastBackup) / 86_400_000.0).toInt() else -1
 
     ToolShell("Backup and export", onClose) {
         Column(Modifier.fillMaxWidth().glass(MwShape(26.dp)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Back up", style = MwTs(color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold))
+            Text("Back up", style = MwTs(color = MW.Ink, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold))
             Text(
                 (if (age < 0) "You have not made a backup yet." else if (age == 0) "Last backup: today." else "Last backup: $age day" + (if (age == 1) "" else "s") + " ago.") +
                     " Your data lives on this phone only. Backups are small (compressed) and include receipt photos.",
                 style = MwTs(color = MW.Dim, fontSize = 13.sp, lineHeight = 19.sp),
             )
-            BigButton("Save backup file", icon = "cloud") { savePw = ""; askPw = true }
+            BigButton(if (busy) "Saving..." else "Save backup file", icon = "cloud") { if (!busy) { savePw = ""; askPw = true } }
             GhostButton("Restore from a backup", Modifier.fillMaxWidth(), icon = "download") { pickJson.launch(arrayOf("application/json", "text/plain", "application/octet-stream", "*/*")) }
         }
         Column(Modifier.fillMaxWidth().glass(MwShape(26.dp)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Spreadsheet (CSV)", style = MwTs(color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold))
+            Text("Spreadsheet (CSV)", style = MwTs(color = MW.Ink, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold))
             Text("Export every record to open in Excel or Google Sheets, or bring in records from your bank or another app.", style = MwTs(color = MW.Dim, fontSize = 13.sp, lineHeight = 19.sp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GhostButton("Save CSV", Modifier.weight(1f), icon = "file") {
@@ -324,26 +326,31 @@ fun BackupScreen(s: AppState, store: Store, onClose: () -> Unit) {
                 }
                 GhostButton("Share CSV", Modifier.weight(1f), icon = "share") {
                     if (s.recs.isEmpty()) tst(ctx, "Nothing to export")
-                    else try { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, csvOf(s)).putExtra(Intent.EXTRA_SUBJECT, "MyWallet records"), "Share CSV")) } catch (e: Exception) { }
+                    else try {
+                        val f = java.io.File(java.io.File(ctx.cacheDir, "share").apply { mkdirs() }, "mywallet-records-" + todayStr() + ".csv")
+                        f.writeText(csvOf(s))
+                        val u = androidx.core.content.FileProvider.getUriForFile(ctx, "com.example.mywallet.files", f)
+                        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/csv").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share CSV"))
+                    } catch (e: Exception) { tst(ctx, "Could not share the file") }
                 }
             }
             GhostButton("Import from CSV", Modifier.fillMaxWidth(), icon = "upload") { csvImport = true }
         }
         var stm by remember { mutableStateOf(todayStr().take(7)) }
         Column(Modifier.fillMaxWidth().glass(MwShape(26.dp)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Monthly statement (PDF)", style = MwTs(color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold))
+            Text("Monthly statement (PDF)", style = MwTs(color = MW.Ink, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold))
             MonthNav(stm, { stm = it })
-            GhostButton("Make PDF", Modifier.fillMaxWidth(), icon = "file") { printStatement(ctx, s, stm) }
+            GhostButton("Make PDF", Modifier.fillMaxWidth(), icon = "file") { printStatement(ctx, s.unmasked(), stm) }
         }
         var tidy by remember { mutableStateOf(0) }
         Column(Modifier.fillMaxWidth().glass(MwShape(26.dp)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Storage", style = MwTs(color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold))
+            Text("Storage", style = MwTs(color = MW.Ink, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold))
             Text(
                 "Data: ${store.fileSize() / 1024} KB \u00B7 ${store.photoCount()} receipt photo" + (if (store.photoCount() == 1) "" else "s") + " (${store.photoBytesTotal() / 1024} KB)" +
-                    "\nEverything is stored compressed and encrypted on this phone.",
+                    (if (store.isEncrypted()) "\nEverything is stored compressed and encrypted on this phone." else "\nThis phone cannot encrypt the data file, so it is only protected by the phone's own lock."),
                 style = MwTs(color = MW.Dim, fontSize = 13.sp, lineHeight = 19.sp),
             )
-            GhostButton("Delete all my data", Modifier.fillMaxWidth(), Color(0xFFFF8FA0), "trash") { wipe = true }
+            GhostButton("Delete all my data", Modifier.fillMaxWidth(), MW.Rose, "trash") { wipe = true }
             GhostButton("Clean up unused photos" + (if (tidy > 0) " ($tidy removed)" else ""), Modifier.fillMaxWidth(), icon = "trash") { tidy += store.cleanPhotos(); tst(ctx, "Done") }
         }
     }
@@ -351,22 +358,27 @@ fun BackupScreen(s: AppState, store: Store, onClose: () -> Unit) {
     if (csvImport) CsvImportForm(s, store) { csvImport = false }
     if (wipe) ConfirmDialog("Delete all your data?", "Every record, account, receipt photo and setting is erased from this phone. Save a backup first if you may want it back.", "Delete everything", { wipe = false; store.resetAll() }, { wipe = false })
     if (askPw) FormPanel("Save a backup", { askPw = false }) {
-        Text("Add a password to lock the backup file, or leave it empty. If you forget the password the backup cannot be opened, not even by me.", style = MwTs(color = MW.Dim, fontSize = 13.sp, lineHeight = 19.sp))
-        FText("Password (optional)", savePw, { savePw = it }, "Leave empty for no password")
-        BigButton("Choose where to save", icon = "cloud") { askPw = false; exportJson.launch("mywallet-backup-" + todayStr() + ".mwbackup") }
+        Text("Add a password to lock the backup file, or leave it empty. If you forget the password the backup cannot be opened, by anyone.", style = MwTs(color = MW.Dim, fontSize = 13.sp, lineHeight = 19.sp))
+        FText("Password (optional)", savePw, { savePw = it }, "Leave empty for no password", secret = true)
+        if (savePw.isEmpty()) Text("Without a password, anyone who gets this file can read it.", style = MwTs(color = MW.Amber, fontSize = 12.5.sp))
+        BigButton("Choose where to save", icon = "cloud") { askPw = false; com.example.mywallet.LaunchBus.trip = true; exportJson.launch("mywallet-backup-" + todayStr() + ".mwbackup") }
     }
     restoreBytes?.let { bytes ->
         val enc = BackupCrypto.isEncrypted(bytes)
         FormPanel("Replace your data?", { restoreBytes = null }) {
             Text("Everything in this app is replaced by the backup. Back up first if you want to keep what you have now.", style = MwTs(color = MW.Dim, fontSize = 13.5.sp, lineHeight = 19.sp))
-            if (enc) FText("Backup password", restorePw, { restorePw = it }, "Password")
-            BigButton("Replace my data", color = Color(0xFFFF6B81), textColor = Color.White) {
-                val err = store.importBackupBytes(bytes, restorePw)
-                when (err) {
-                    null -> { restoreBytes = null; tst(ctx, "Backup restored") }
-                    "NEED_PASSWORD" -> tst(ctx, "Type the backup password")
-                    "WRONG_PASSWORD" -> tst(ctx, "That password is not right")
-                    else -> { restoreBytes = null; tst(ctx, err) }
+            if (enc) FText("Backup password", restorePw, { restorePw = it }, "Password", secret = true)
+            BigButton(if (busy) "Working..." else "Replace my data", color = MW.Danger) {
+                if (!busy) scope.launch {
+                    busy = true
+                    val err = store.importBackupBytes(bytes, restorePw)
+                    busy = false
+                    when (err) {
+                        null -> { restoreBytes = null; tst(ctx, "Backup restored") }
+                        "NEED_PASSWORD" -> tst(ctx, "Type the backup password")
+                        "WRONG_PASSWORD" -> tst(ctx, "That password is not right")
+                        else -> { restoreBytes = null; tst(ctx, err) }
+                    }
                 }
             }
         }
@@ -384,34 +396,29 @@ fun SplitForm(s: AppState, store: Store, onClose: () -> Unit) {
     var acct by remember { mutableStateOf(s.accounts.firstOrNull { !it.ignored }?.id ?: "") }
     var paidBy by remember { mutableStateOf("me") }
     FormPanel("Split a bill", onClose) {
-        Text("Enter the total and how many people share it. Your share becomes an expense, and the rest becomes debts you can track.", style = MwTs(color = MW.Dim, fontSize = 12.5.sp, lineHeight = 18.sp))
+        Text("If you paid, the whole bill leaves your account now and each friend's share is tracked as money owed to you. If a friend paid, your share is tracked as a debt and leaves your account when you pay it back.", style = MwTs(color = MW.Dim, fontSize = 12.5.sp, lineHeight = 18.sp))
         FText("Total bill", total, { total = it }, "0", decimal = true)
         FText("How many people (including you)", people, { people = it.filter { c -> c.isDigit() }.take(2) }, "2")
         FText("Names, separated by commas (optional)", names, { names = it }, "Mika, Ben")
         FChips("Who paid?", listOf(opt("me", "I paid"), opt("friend", "A friend paid")), paidBy, { paidBy = it }, scroll = false)
-        FChips("Account", s.accounts.filter { !it.ignored }.map { opt(it.id, it.name, it.icon) }, acct, { acct = it })
+        if (paidBy == "me") FChips("Account", s.accounts.filter { !it.ignored }.map { opt(it.id, it.name, it.icon) }, acct, { acct = it })
         BigButton("Split it") {
             val tot = total.toDoubleOrNull() ?: 0.0
             val n = maxOf(2, people.toIntOrNull() ?: 2)
             if (tot <= 0) { tst(ctx, "Enter the total bill"); return@BigButton }
-            if (acct.isEmpty()) { tst(ctx, "Pick an account"); return@BigButton }
+            if (paidBy == "me" && acct.isEmpty()) { tst(ctx, "Pick an account"); return@BigButton }
             val share = Math.round(tot / n * 100) / 100.0
             val who = names.split(',').map { it.trim() }.filter { it.isNotEmpty() }
             val food = s.cats.firstOrNull { it.type == "expense" && it.name.equals("Food", true) }?.id
                 ?: s.cats.firstOrNull { it.type == "expense" && it.name.equals("Other", true) }?.id ?: s.cats.firstOrNull { it.type == "expense" }?.id ?: ""
-            val now = System.currentTimeMillis()
-            fun rec(a: Double) = buildJsonObject {
-                put("id", store.newId()); put("ts", now); put("type", "expense"); put("acct", acct); put("to", ""); put("cat", food)
-                put("amount", a); put("date", todayStr()); put("note", "Split bill")
-            }
             fun debt(name: String, a: Double, theyOweMe: Boolean) = buildJsonObject {
-                put("id", store.newId() + name.length + (0..99).random()); put("who", name); put("amount", a); put("theyOweMe", theyOweMe)
+                put("id", store.newId()); put("who", name); put("amount", a); put("theyOweMe", theyOweMe)
                 put("date", todayStr()); put("due", ""); put("note", "Split bill"); put("paid", false)
             }
             if (paidBy == "me") {
-                store.appendLists(mapOf("recs" to listOf(rec(tot)), "debts" to (0 until n - 1).map { debt(who.getOrNull(it) ?: "Friend ${it + 1}", share, true) }))
+                store.appendLists(mapOf("recs" to listOf(store.newRec("expense", acct, food, cents(tot / s.rateOf(acct)), "Split bill")), "debts" to (0 until n - 1).map { debt(who.getOrNull(it) ?: "Friend ${it + 1}", share, true) }))
             } else {
-                store.appendLists(mapOf("recs" to listOf(rec(share)), "debts" to listOf(debt(who.firstOrNull() ?: "Friend", share, false))))
+                store.appendLists(mapOf("debts" to listOf(debt(who.firstOrNull() ?: "Friend", share, false))))
             }
             tst(ctx, "Bill split. Each share is " + s.money(share))
             onClose()

@@ -1,12 +1,10 @@
 package com.example.mywallet.ui
 
 import android.app.DatePickerDialog
-import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
-import android.provider.MediaStore
 import android.util.Base64
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -14,9 +12,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
 import com.example.mywallet.data.civilFromDays
 import com.example.mywallet.data.daysFromCivil
 import kotlinx.coroutines.Dispatchers
@@ -48,17 +43,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,7 +67,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,7 +83,9 @@ import com.example.mywallet.data.fromDn
 import com.example.mywallet.data.todayStr
 import com.example.mywallet.data.money
 import com.example.mywallet.data.rateOf
+import com.example.mywallet.data.linkedRecs
 import com.example.mywallet.data.todayDn
+import com.example.mywallet.data.unmasked
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
@@ -114,8 +106,8 @@ private fun dayLabel(d: Long): String {
 }
 
 /** tiny calculator: + - * / x × ÷ ( ) and decimals. Returns null when the text is not a valid sum. */
-private fun evalMath(src: String): Double? {
-    val t = src.replace("×", "*").replace("÷", "/").replace("x", "*").replace("X", "*").replace(",", "").replace(" ", "")
+internal fun evalMath(src: String): Double? {
+    val t = Regex("[\\d.,]+").replace(src) { plainNumber(it.value) }.replace("×", "*").replace("÷", "/").replace("x", "*").replace("X", "*").replace(" ", "")
     if (t.isEmpty()) return null
     var i = 0
     fun peek(): Char? = if (i < t.length) t[i] else null
@@ -152,11 +144,9 @@ private fun evalMath(src: String): Double? {
     }
     return try {
         val v = expr()
-        if (i != t.length || v.isNaN() || v.isInfinite()) null else Math.round(v * 100) / 100.0
+        if (i != t.length || v.isNaN() || kotlin.math.abs(v) > 1e12) null else Math.round(v * 100) / 100.0
     } catch (e: Exception) { null }
 }
-
-private fun trimNum(d: Double): String = java.math.BigDecimal.valueOf(d).stripTrailingZeros().toPlainString()
 
 private fun typeColor(t: String): Color = when (t) { "income" -> MW.Mint; "transfer" -> MW.Sky; "check" -> MW.Amber; else -> MW.Rose }
 
@@ -198,13 +188,13 @@ private fun MiniAccount(modifier: Modifier, name: String, icon: String, sub: Str
     val shape = MwShape(20.dp)
     Column(
         modifier.clip(shape)
-            .background(if (selected) color.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.07f))
-            .border(1.dp, if (selected) color else Color.White.copy(alpha = 0.12f), shape)
+            .background(if (selected) color.copy(alpha = 0.22f) else MW.Ink.copy(alpha = 0.07f))
+            .border(1.dp, if (selected) color else MW.Ink.copy(alpha = 0.12f), shape)
             .clickable { onClick() }.padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        GlyphIcon(icon.ifBlank { name.take(1) }, if (selected) androidx.compose.ui.graphics.lerp(color, Color.White, 0.5f) else Color.White.copy(alpha = 0.85f), 24.dp)
-        Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold))
+        GlyphIcon(icon.ifBlank { name.take(1) }, if (selected) androidx.compose.ui.graphics.lerp(color, MW.Ink, 0.5f) else MW.Ink.copy(alpha = 0.85f), 24.dp)
+        Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = MW.Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold))
         Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = MW.Dim, fontSize = 11.5.sp))
     }
 }
@@ -214,25 +204,25 @@ private fun CatTile(modifier: Modifier, name: String, icon: String, selected: Bo
     val shape = MwShape(20.dp)
     Column(
         modifier.height(78.dp).clip(shape)
-            .background(if (selected) color.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.07f))
-            .border(1.dp, if (selected) color else Color.White.copy(alpha = 0.12f), shape)
+            .background(if (selected) color.copy(alpha = 0.22f) else MW.Ink.copy(alpha = 0.07f))
+            .border(1.dp, if (selected) color else MW.Ink.copy(alpha = 0.12f), shape)
             .clickable { onClick() }.padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        GlyphIcon(icon.ifBlank { "•" }, if (selected) androidx.compose.ui.graphics.lerp(color, Color.White, 0.5f) else Color.White.copy(alpha = 0.85f), 26.dp)
+        GlyphIcon(icon.ifBlank { "•" }, if (selected) androidx.compose.ui.graphics.lerp(color, MW.Ink, 0.5f) else MW.Ink.copy(alpha = 0.85f), 26.dp)
         Spacer(Modifier.height(4.dp))
-        Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
+        Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = MW.Ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
     }
 }
 
 @Composable
 private fun SmallPill(text: String, modifier: Modifier = Modifier, icon: String? = null, onClick: () -> Unit) {
     Row(
-        modifier.clip(MwShape(99.dp)).background(Color.White.copy(alpha = 0.1f)).border(1.dp, Color.White.copy(alpha = 0.14f), MwShape(99.dp)).clickable { onClick() }.padding(horizontal = 14.dp, vertical = 11.dp),
+        modifier.clip(MwShape(99.dp)).background(MW.Ink.copy(alpha = 0.1f)).border(1.dp, MW.Ink.copy(alpha = 0.14f), MwShape(99.dp)).clickable { onClick() }.padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
     ) {
-        if (icon != null) { MwIcon(icon, Color.White.copy(alpha = 0.9f), 18.dp); Spacer(Modifier.width(8.dp)) }
-        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold))
+        if (icon != null) { MwIcon(icon, MW.Ink.copy(alpha = 0.9f), 18.dp); Spacer(Modifier.width(8.dp)) }
+        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MwTs(color = MW.Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold))
     }
 }
 
@@ -257,7 +247,7 @@ fun BoxScope.RecordSheet(s: AppState, store: Store, edit: Rec?, onClose: () -> U
     val accts = s.accounts.filter { !it.ignored }
     var shown by remember { mutableStateOf(false) }
     var type by remember { mutableStateOf(edit?.type ?: presetType ?: "expense") }
-    var amountText by remember { mutableStateOf(edit?.let { trimNum(it.amount) } ?: "") }
+    var amountText by remember { mutableStateOf(edit?.let { fmt(it.amount) } ?: "") }
     var acct by remember {
         mutableStateOf(edit?.acct ?: presetAcct?.takeIf { id -> accts.any { it.id == id } } ?: (s.recs.maxByOrNull { it.ts }?.acct?.takeIf { id -> accts.any { it.id == id } } ?: accts.firstOrNull()?.id ?: ""))
     }
@@ -276,43 +266,38 @@ fun BoxScope.RecordSheet(s: AppState, store: Store, edit: Rec?, onClose: () -> U
             }
         }
     }
-    var toAmtText by remember { mutableStateOf(edit?.toAmount?.let { trimNum(it) } ?: "") }
-    var photo by remember { mutableStateOf(edit?.let { store.photoOf(it.id) } ?: "") }
-    val photo0 = remember { photo }
+    var toAmtText by remember { mutableStateOf(edit?.toAmount?.let { fmt(it) } ?: "") }
+    // the saved photo is decrypted in the background; until then `photo` and `photo0` are both empty, so saving leaves it alone
+    var photo by remember { mutableStateOf("") }
+    var photo0 by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        if (edit != null && store.hasPhoto(edit.id)) {
+            val p = withContext(Dispatchers.Default) { store.photoOf(edit.id) }
+            if (photo.isEmpty()) photo = p
+            photo0 = p
+        }
+    }
     var photoView by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     var fav by remember { mutableStateOf(false) }
-    val preview = remember(photo) { if (photo.isEmpty()) null else dataUrlToBitmap(photo)?.asImageBitmap() }
-    var camUri by remember { mutableStateOf<Uri?>(null) }
-    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) scope.launch { photo = photoToDataUrl(ctx, uri) ?: run { Toast.makeText(ctx, "Could not read that photo", Toast.LENGTH_SHORT).show(); photo } }
+    val preview = androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, photo) { value = if (photo.isEmpty()) null else withContext(Dispatchers.Default) { dataUrlToBitmap(photo)?.asImageBitmap() } }.value
+    fun usePhoto(uri: Uri, then: () -> Unit = {}) {
+        scope.launch { photo = photoToDataUrl(ctx, uri) ?: photo.also { toast(ctx, "Could not read that photo") }; then() }
     }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) usePhoto(uri) }
+    // the camera app writes into a private file of ours, which is deleted once the photo is attached: receipts never reach the gallery
+    var camFile by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val u = camUri
-        if (ok && u != null) scope.launch {
-            photo = photoToDataUrl(ctx, u) ?: run { Toast.makeText(ctx, "Could not read that photo", Toast.LENGTH_SHORT).show(); photo }
-            try { ctx.contentResolver.delete(u, null, null) } catch (e: Exception) { }
-        } else if (u != null) { try { ctx.contentResolver.delete(u, null, null) } catch (e: Exception) { } }
-        camUri = null
-    }
-    fun launchCamera() {
-        try {
-            val v = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, "mywallet-receipt-" + System.currentTimeMillis() + ".jpg")
-                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            }
-            val u = ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)
-            if (u == null) { Toast.makeText(ctx, "Camera is not available", Toast.LENGTH_SHORT).show(); return }
-            camUri = u
-            camera.launch(u)
-        } catch (e: Exception) { Toast.makeText(ctx, "Camera is not available", Toast.LENGTH_SHORT).show() }
-    }
-    val camPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) launchCamera() else Toast.makeText(ctx, "Camera permission is needed to take a photo", Toast.LENGTH_SHORT).show()
+        val f = java.io.File(camFile)
+        if (ok) usePhoto(Uri.fromFile(f)) { f.delete() } else f.delete()
     }
     fun takePhoto() {
-        if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) launchCamera()
-        else camPerm.launch(android.Manifest.permission.CAMERA)
+        try {
+            val f = java.io.File.createTempFile("receipt", ".jpg", java.io.File(ctx.cacheDir, "photos").apply { mkdirs() })
+            camFile = f.path
+            com.example.mywallet.LaunchBus.trip = true
+            camera.launch(androidx.core.content.FileProvider.getUriForFile(ctx, "com.example.mywallet.files", f))
+        } catch (e: Exception) { toast(ctx, "Camera is not available") }
     }
     fun pickDate() {
         val (y, m, d) = civilFromDays(day)
@@ -330,40 +315,45 @@ fun BoxScope.RecordSheet(s: AppState, store: Store, edit: Rec?, onClose: () -> U
     fun toast(m: String) = Toast.makeText(ctx, m, Toast.LENGTH_SHORT).show()
     BackHandler { close() }
 
-    fun save() {
-        val amt = evalMath(amountText) ?: return toast(if (amountText.isBlank()) "Enter an amount" else "Check the calculation")
-        if (amt <= 0 && type != "check") return toast("Amount cannot be zero")
-        if (acct.isEmpty()) return toast("Pick an account")
-        if (type == "transfer" && (to.isEmpty() || to == acct)) return toast("Pick two different accounts")
-        val obj = buildJsonObject {
-            put("id", edit?.id ?: store.newId())
-            put("ts", edit?.ts?.toLong() ?: System.currentTimeMillis())
-            put("type", type)
-            put("acct", acct)
+    /** the record as typed, or null after saying what is missing */
+    fun build(id: String, ts: Long, date: String): kotlinx.serialization.json.JsonObject? {
+        val amt = evalMath(amountText)
+        val problem = when {
+            amt == null -> if (amountText.isBlank()) "Enter an amount" else "Check the calculation"
+            amt <= 0 && type != "check" -> "Amount cannot be zero"
+            acct.isEmpty() -> "Pick an account"
+            type == "transfer" && (to.isEmpty() || to == acct) -> "Pick two different accounts"
+            else -> null
+        }
+        if (amt == null || problem != null) { toast(problem ?: ""); return null }
+        return buildJsonObject {
+            put("id", id); put("ts", ts); put("type", type); put("acct", acct)
             put("cat", if (type == "expense" || type == "income") cat else "")
-            put("amount", amt)
-            put("date", fromDn(day))
-            put("note", note.trim())
+            put("amount", amt); put("date", date); put("note", note.trim())
             if (type == "transfer") {
                 put("to", to)
                 val ra = s.rateOf(acct); val rb = s.rateOf(to)
-                if (kotlin.math.abs(ra - rb) > 1e-9) {
-                    val manual = toAmtText.toDoubleOrNull() ?: 0.0
-                    put("toAmount", if (manual > 0) manual else Math.round(amt * ra / rb * 100) / 100.0)
-                }
+                if (kotlin.math.abs(ra - rb) > 1e-9) put("toAmount", num(toAmtText).takeIf { it > 0 } ?: cents(amt * ra / rb))
             }
         }
-        val id = obj["id"]!!.toString().trim('"')
+    }
+    var done by remember { mutableStateOf(false) }    // the sheet stays up while it slides away: a second tap must not save twice
+
+    fun save() {
+        if (done) return
+        val id = edit?.id ?: store.newId()
+        val obj = build(id, edit?.ts?.toLong() ?: System.currentTimeMillis(), fromDn(day)) ?: return
+        done = true
         if (edit == null) store.addRec(obj)
         else store.updateRec(edit.id, obj, if (type == "transfer") (if (obj.containsKey("toAmount")) emptySet() else setOf("toAmount")) else setOf("to", "toAmount"))
-        if (photo != photo0) store.setPhoto(id, photo)
+        if (photo != photo0) { thumbCache.remove(id); store.setPhoto(id, photo) }
         if (fav && edit == null && (type == "expense" || type == "income")) {
             val c = s.cats.firstOrNull { it.id == cat }
             store.addFav(buildJsonObject {
                 put("id", store.newId())
                 put("name", note.trim().ifEmpty { c?.name ?: "Quick add" })
                 put("icon", c?.icon ?: "\u26A1")
-                put("type", type); put("cat", cat); put("acct", acct); put("amount", amt)
+                put("type", type); put("cat", cat); put("acct", acct); put("amount", obj["amount"]!!)
             })
         }
         var msg = if (edit == null) "Saved" else "Updated"
@@ -379,23 +369,9 @@ fun BoxScope.RecordSheet(s: AppState, store: Store, edit: Rec?, onClose: () -> U
 
     /** copy this record as a new one dated today (receipt photo is not copied) */
     fun duplicate() {
-        val amt = evalMath(amountText) ?: return toast("Check the amount first")
-        if (amt <= 0 && type != "check") return toast("Amount cannot be zero")
-        if (acct.isEmpty()) return toast("Pick an account")
-        val obj = buildJsonObject {
-            put("id", store.newId()); put("ts", System.currentTimeMillis()); put("type", type); put("acct", acct)
-            put("cat", if (type == "expense" || type == "income") cat else ""); put("amount", amt)
-            put("date", todayStr()); put("note", note.trim())
-            if (type == "transfer") {
-                put("to", to)
-                val ra = s.rateOf(acct); val rb = s.rateOf(to)
-                if (kotlin.math.abs(ra - rb) > 1e-9) {
-                    val manual = toAmtText.toDoubleOrNull() ?: 0.0
-                    put("toAmount", if (manual > 0) manual else Math.round(amt * ra / rb * 100) / 100.0)
-                }
-            }
-        }
-        store.addRec(obj)
+        if (done) return
+        store.addRec(build(store.newId(), System.currentTimeMillis(), todayStr()) ?: return)
+        done = true
         toast("Copied to today")
         close()
     }
@@ -413,20 +389,20 @@ fun BoxScope.RecordSheet(s: AppState, store: Store, edit: Rec?, onClose: () -> U
         val top = MwShape(topStart = 32.dp, topEnd = 32.dp)
         Column(
             Modifier.fillMaxWidth().fillMaxHeight(0.95f).glassDark(top)
-                .background(Color(0xFF070B16).copy(alpha = 0.82f))
+                .background(MW.Sheet)
                 .verticalScroll(rememberScrollState()).navigationBarsPadding()
                 .padding(horizontal = 20.dp).padding(top = 14.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Box(Modifier.align(Alignment.CenterHorizontally).width(40.dp).height(4.dp).clip(MwCircle).background(Color.White.copy(alpha = 0.25f)))
+            Box(Modifier.align(Alignment.CenterHorizontally).width(40.dp).height(4.dp).clip(MwCircle).background(MW.Ink.copy(alpha = 0.25f)))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (edit == null) "New record" else "Edit record", Modifier.weight(1f), style = MwTs(color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold))
-                Box(Modifier.size(38.dp).clip(MwCircle).background(Color.White.copy(alpha = 0.1f)).clickable { close() }, contentAlignment = Alignment.Center) {
-                    MwIcon("close", Color.White, 18.dp, weight = 2f)
+                Text(if (edit == null) "New record" else "Edit record", Modifier.weight(1f), style = MwTs(color = MW.Ink, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold))
+                Box(Modifier.size(38.dp).clip(MwCircle).background(MW.Ink.copy(alpha = 0.1f)).clickable { close() }, contentAlignment = Alignment.Center) {
+                    MwIcon("close", MW.Ink, 18.dp, weight = 2f)
                 }
             }
 
-            Row(Modifier.fillMaxWidth().clip(MwShape(18.dp)).background(Color.White.copy(alpha = 0.07f)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth().clip(MwShape(18.dp)).background(MW.Ink.copy(alpha = 0.07f)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf("expense" to "Expense", "income" to "Income", "transfer" to "Transfer", "check" to "Balance").forEach { (k, n) ->
                     val on = type == k
                     val c = typeColor(k)
@@ -436,12 +412,12 @@ fun BoxScope.RecordSheet(s: AppState, store: Store, edit: Rec?, onClose: () -> U
                             .border(1.dp, if (on) c.copy(alpha = 0.7f) else Color.Transparent, MwShape(14.dp))
                             .clickable { type = k; if (s.cats.none { it.id == cat && it.type == k }) { cat = ""; autoCat = false }; if (cat.isEmpty() && note.isNotBlank() && (k == "expense" || k == "income")) s.guessCat(note, k)?.let { cat = it; autoCat = true } },
                         contentAlignment = Alignment.Center,
-                    ) { Text(n, style = MwTs(color = if (on) c else Color.White.copy(alpha = 0.85f), fontSize = 14.sp, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.SemiBold)) }
+                    ) { Text(n, style = MwTs(color = if (on) c else MW.Ink.copy(alpha = 0.85f), fontSize = 14.sp, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.SemiBold)) }
                 }
             }
 
             // the amount (one centred line)
-            if (type == "check") Text("Balance your bank shows right now", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, style = MwTs(color = MW.Dim, fontSize = 12.5.sp))
+            if (type == "check") Text(if (day == todayDn()) "What you really have there right now" else "What was there at the end of that day", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, style = MwTs(color = MW.Dim, fontSize = 12.5.sp))
             Text("Amount (" + s.settings.cur + ")", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, style = MwTs(color = MW.Dim, fontSize = 12.sp, fontWeight = FontWeight.SemiBold))
             val heroSize by animateFloatAsState(if (amountText.length > 9) 38f else 58f, tween(180), label = "heroSize")
             Box(Modifier.fillMaxWidth().height(72.dp), contentAlignment = Alignment.Center) {
@@ -453,7 +429,7 @@ fun BoxScope.RecordSheet(s: AppState, store: Store, edit: Rec?, onClose: () -> U
                     cursorBrush = SolidColor(col),
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Text, imeAction = androidx.compose.ui.text.input.ImeAction.Done, autoCorrectEnabled = false),
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { focusMgr.clearFocus() }),
-                    decorationBox = { inner -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { if (amountText.isEmpty()) Text("0", style = numStyle(58f, Color.White.copy(alpha = 0.3f))); inner() } },
+                    decorationBox = { inner -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { if (amountText.isEmpty()) Text("0", style = numStyle(58f, MW.Ink.copy(alpha = 0.3f))); inner() } },
                 )
             }
             val hasOp = amountText.drop(1).any { it in "+-*/x\u00D7\u00F7()" } || amountText.startsWith("(")
@@ -461,7 +437,7 @@ fun BoxScope.RecordSheet(s: AppState, store: Store, edit: Rec?, onClose: () -> U
             // one fixed-height line, so the layout never shifts while you type
             Box(Modifier.fillMaxWidth().height(22.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    if (hasOp) (if (shown != null) "= " + s.money(shown) else "Keep typing\u2026")
+                    if (hasOp) (if (shown != null) "= " + s.unmasked().money(shown) else "Keep typing\u2026")
                     else if (amountText.isEmpty()) "You can type sums like 120+45\u00D72" else "",
                     textAlign = TextAlign.Center, maxLines = 1,
                     style = MwTs(
@@ -472,16 +448,16 @@ fun BoxScope.RecordSheet(s: AppState, store: Store, edit: Rec?, onClose: () -> U
             }
             // date: ‹ Today ›  centred
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(38.dp).clip(MwCircle).background(Color.White.copy(alpha = 0.1f)).clickable { day -= 1 }, contentAlignment = Alignment.Center) { MwIcon("back", Color.White, 20.dp, weight = 2f) }
+                Box(Modifier.size(38.dp).clip(MwCircle).background(MW.Ink.copy(alpha = 0.1f)).clickable { day -= 1 }, contentAlignment = Alignment.Center) { MwIcon("back", MW.Ink, 20.dp, weight = 2f, desc = "Previous day") }
                 Box(Modifier.width(150.dp)) { SmallPill(dayLabel(day), Modifier.fillMaxWidth()) { pickDate() } }
-                Box(Modifier.size(38.dp).clip(MwCircle).background(Color.White.copy(alpha = 0.1f)).clickable { day += 1 }, contentAlignment = Alignment.Center) { MwIcon("back", Color.White, 20.dp, Modifier.rotate(180f), weight = 2f) }
+                Box(Modifier.size(38.dp).clip(MwCircle).background(MW.Ink.copy(alpha = 0.1f)).clickable { day += 1 }, contentAlignment = Alignment.Center) { MwIcon("back", MW.Ink, 20.dp, Modifier.rotate(180f), weight = 2f, desc = "Next day") }
             }
             // note: always visible, full width
-            Box(Modifier.fillMaxWidth().clip(MwShape(16.dp)).background(Color.White.copy(alpha = 0.08f)).padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Box(Modifier.fillMaxWidth().clip(MwShape(16.dp)).background(MW.Ink.copy(alpha = 0.08f)).padding(horizontal = 16.dp, vertical = 14.dp)) {
                 BasicTextField(
                     note, { applyNote(it) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    textStyle = MwTs(color = Color.White, fontSize = 15.sp), cursorBrush = SolidColor(col),
-                    decorationBox = { inner -> Box { if (note.isEmpty()) Text("Add a note or #tag", style = MwTs(color = Color.White.copy(alpha = 0.4f), fontSize = 15.sp)); inner() } },
+                    textStyle = MwTs(color = MW.Ink, fontSize = 15.sp), cursorBrush = SolidColor(col),
+                    decorationBox = { inner -> Box { if (note.isEmpty()) Text("Add a note or #tag", style = MwTs(color = MW.Ink.copy(alpha = 0.4f), fontSize = 15.sp)); inner() } },
                 )
             }
 
@@ -502,12 +478,12 @@ fun BoxScope.RecordSheet(s: AppState, store: Store, edit: Rec?, onClose: () -> U
                 if (to.isNotEmpty() && kotlin.math.abs(s.rateOf(acct) - s.rateOf(to)) > 1e-9) {
                     val guess = Math.round((evalMath(amountText) ?: 0.0) * s.rateOf(acct) / s.rateOf(to) * 100) / 100.0
                     Lbl("Amount received")
-                    Box(Modifier.fillMaxWidth().clip(MwShape(16.dp)).background(Color.White.copy(alpha = 0.08f)).padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    Box(Modifier.fillMaxWidth().clip(MwShape(16.dp)).background(MW.Ink.copy(alpha = 0.08f)).padding(horizontal = 16.dp, vertical = 14.dp)) {
                         BasicTextField(
-                            toAmtText, { toAmtText = it.filter { c -> c.isDigit() || c == '.' }.take(12) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            toAmtText, { toAmtText = cleanNumber(it) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
-                            textStyle = MwTs(color = Color.White, fontSize = 15.sp), cursorBrush = SolidColor(col),
-                            decorationBox = { inner -> Box { if (toAmtText.isEmpty()) Text(if (guess > 0) "About " + trimNum(guess) else "Leave empty to use today's rate", style = MwTs(color = Color.White.copy(alpha = 0.4f), fontSize = 15.sp)); inner() } },
+                            textStyle = MwTs(color = MW.Ink, fontSize = 15.sp), cursorBrush = SolidColor(col),
+                            decorationBox = { inner -> Box { if (toAmtText.isEmpty()) Text(if (guess > 0) "About " + fmt(guess) else "Leave empty to use today's rate", style = MwTs(color = MW.Ink.copy(alpha = 0.4f), fontSize = 15.sp)); inner() } },
                         )
                     }
                 }
@@ -524,39 +500,38 @@ fun BoxScope.RecordSheet(s: AppState, store: Store, edit: Rec?, onClose: () -> U
             Lbl("Receipt")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SmallPill("Take photo", Modifier.weight(1f), "camera") { takePhoto() }
-                SmallPill(if (photo.isEmpty()) "Choose photo" else "Change photo", Modifier.weight(1f), "image") { gallery.launch("image/*") }
+                SmallPill(if (photo.isEmpty()) "Choose photo" else "Change photo", Modifier.weight(1f), "image") { com.example.mywallet.LaunchBus.trip = true; gallery.launch("image/*") }
             }
             if (preview != null) {
                 Box(Modifier.fillMaxWidth().height(180.dp).clip(MwShape(18.dp)).background(Color.Black.copy(alpha = 0.35f)).clickable { photoView = true }) {
                     Image(preview, "Receipt photo", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                     Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(34.dp).clip(MwCircle).background(Color.Black.copy(alpha = 0.6f)).clickable { photo = "" }, contentAlignment = Alignment.Center) {
-                        MwIcon("close", Color.White, 16.dp, weight = 2f)
+                        MwIcon("close", Color.White, 16.dp, weight = 2f, desc = "Remove photo")
                     }
                 }
             }
             if (preview != null) SmallPill(if (scanning) "Reading the receipt..." else "Scan receipt for the total", Modifier.fillMaxWidth(), "sparkles") {
                 if (!scanning) {
                     scanning = true
-                    scanReceipt(photo) { r ->
+                    scope.launch {
+                        val r = scanReceipt(photo)
                         scanning = false
-                        if (r?.total != null) {
-                            amountText = trimNum(r.total)
+                        if (r.total != null) {
+                            amountText = fmt(r.total)
                             if (note.isBlank() && r.merchant != null) applyNote(r.merchant)
-                            toast("Found " + trimNum(r.total) + ". Please check it.")
-                        } else if (r == null || r.error != null) toast("Scan failed: " + (r?.error ?: "unknown") )
-                        else if (!r.hadText) toast("No text found. Try a sharper photo.")
-                        else toast("No total found. Type it in.")
+                            toast("Found " + fmt(r.total) + ". Please check it.")
+                        } else toast(if (r.error != null) "Scan failed: " + r.error else if (!r.hadText) "No text found. Try a sharper photo." else "No total found. Type it in.")
                     }
                 }
             }
             if (edit == null && (type == "expense" || type == "income")) {
                 Box(
                     Modifier.fillMaxWidth().height(46.dp).clip(MwShape(23.dp))
-                        .background(if (fav) col.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.07f))
-                        .border(1.dp, if (fav) col else Color.White.copy(alpha = 0.12f), MwShape(23.dp))
+                        .background(if (fav) col.copy(alpha = 0.22f) else MW.Ink.copy(alpha = 0.07f))
+                        .border(1.dp, if (fav) col else MW.Ink.copy(alpha = 0.12f), MwShape(23.dp))
                         .clickable { fav = !fav },
                     contentAlignment = Alignment.Center,
-                ) { Row(verticalAlignment = Alignment.CenterVertically) { MwIcon("zap", if (fav) col else Color.White, 18.dp); Spacer(Modifier.width(8.dp)); Text(if (fav) "Saved as quick-add" else "Save as quick-add", style = MwTs(color = if (fav) col else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)) } }
+                ) { Row(verticalAlignment = Alignment.CenterVertically) { MwIcon("zap", if (fav) col else MW.Ink, 18.dp); Spacer(Modifier.width(8.dp)); Text(if (fav) "Saved as quick-add" else "Save as quick-add", style = MwTs(color = if (fav) col else MW.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)) } }
             }
 
             Box(
@@ -566,7 +541,7 @@ fun BoxScope.RecordSheet(s: AppState, store: Store, edit: Rec?, onClose: () -> U
             ) {
                 Text(
                     if (edit != null) "Save changes" else when (type) { "income" -> "Add income"; "transfer" -> "Move money"; "check" -> "Save balance"; else -> "Add expense" },
-                    style = MwTs(color = MW.OnAccent, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold),
+                    style = MwTs(color = MwTheme.on(col), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold),
                 )
             }
             if (edit != null) {
@@ -593,34 +568,8 @@ fun BoxScope.RecordSheet(s: AppState, store: Store, edit: Rec?, onClose: () -> U
         }
     }
 
-    if (askDelete && edit != null) {
-        androidx.compose.ui.window.Dialog(onDismissRequest = { askDelete = false }) {
-            Column(
-                Modifier.fillMaxWidth().clip(MwShape(28.dp)).background(Color(0xFF0E1426))
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), MwShape(28.dp)).padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(Modifier.size(56.dp).clip(MwCircle).background(Color(0xFFFF6B81).copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
-                    MwIcon("trash", Color(0xFFFF8FA0), 28.dp)
-                }
-                Text("Delete this record?", style = MwTs(color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold), textAlign = TextAlign.Center)
-                Text(
-                    s.money(edit.amount) + if (edit.note.isNotBlank()) " · " + edit.note else "",
-                    style = MwTs(color = MW.Dim, fontSize = 14.sp), textAlign = TextAlign.Center, maxLines = 2,
-                )
-                Text("This can't be undone.", style = MwTs(color = MW.Faint, fontSize = 12.sp))
-                Spacer(Modifier.height(4.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.weight(1f).height(50.dp).clip(MwShape(25.dp)).background(Color.White.copy(alpha = 0.1f)).clickable { askDelete = false }, contentAlignment = Alignment.Center) {
-                        Text("Keep it", style = MwTs(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold))
-                    }
-                    Box(
-                        Modifier.weight(1f).height(50.dp).clip(MwShape(25.dp)).background(Color(0xFFFF6B81))
-                            .clickable { askDelete = false; store.deleteRec(edit.id); toast("Deleted"); close() },
-                        contentAlignment = Alignment.Center,
-                    ) { Text("Delete", style = MwTs(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)) }
-                }
-            }
-        }
-    }
+    if (askDelete && edit != null) ConfirmDialog(
+        "Delete this record?", s.money(edit.amount) + (if (edit.note.isNotBlank()) " \u00B7 " + edit.note else "") + (if (edit.id in s.linkedRecs()) "\nThe bill or debt it paid will be unpaid again." else "") + "\nThis can't be undone.", "Delete",
+        { askDelete = false; if (!done) { done = true; thumbCache.remove(edit.id); store.deleteRec(edit.id); toast("Deleted"); close() } }, { askDelete = false },
+    )
 }

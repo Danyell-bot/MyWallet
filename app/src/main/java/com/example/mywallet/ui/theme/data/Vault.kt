@@ -72,14 +72,24 @@ object Vault {
     }
 }
 
+/** a slow 256-bit hash of a password. Phones before Android 8 lack this version of PBKDF2, so there it is worked out by hand with the same result. */
+internal fun slowKey(password: String, salt: ByteArray, rounds: Int, byHand: Boolean = android.os.Build.VERSION.SDK_INT < 26): ByteArray {
+    if (!byHand) return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(PBEKeySpec(password.toCharArray(), salt, rounds, 256)).encoded
+    val mac = javax.crypto.Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(password.toByteArray(Charsets.UTF_8), "HmacSHA256")) }
+    var u = mac.doFinal(salt + byteArrayOf(0, 0, 0, 1))
+    val out = u.copyOf()
+    repeat(rounds - 1) {
+        u = mac.doFinal(u)
+        for (i in out.indices) out[i] = (out[i].toInt() xor u[i].toInt()).toByte()
+    }
+    return out
+}
+
 /** password-protected backup files: gzip, then AES-GCM with a key made from your password (PBKDF2) */
 object BackupCrypto {
     private val MAGIC = "MWBK1".toByteArray(Charsets.US_ASCII)
 
-    private fun keyFor(password: String, salt: ByteArray): SecretKeySpec {
-        val f = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        return SecretKeySpec(f.generateSecret(PBEKeySpec(password.toCharArray(), salt, 150_000, 256)).encoded, "AES")
-    }
+    private fun keyFor(password: String, salt: ByteArray) = SecretKeySpec(slowKey(password, salt, 150_000), "AES")
 
     fun seal(plain: ByteArray, password: String?): ByteArray {
         val z = gzipBytes(plain)

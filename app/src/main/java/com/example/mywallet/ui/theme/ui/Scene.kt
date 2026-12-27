@@ -1,15 +1,8 @@
 package com.example.mywallet.ui
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -17,7 +10,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.luminance
-import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -51,31 +43,27 @@ private fun blobsFor(p: Palette): List<Blob> {
     )
 }
 
-/**
- * Soft aurora: big slow colour glows on a near-black base. `page` is the pager position (0..2);
- * the scene moves half as far as the pages, so swiping drifts through the same space.
- */
-/** true while another screen covers this one: the background stops moving (saves battery) */
+/** true while another screen covers this one: small animations (the flame) stop */
 val LocalScenePaused = androidx.compose.runtime.compositionLocalOf { false }
 
+/**
+ * Soft aurora: big colour glows on a near-black base. `page` is the pager position (0..2); swiping drifts through
+ * the same space. Nothing moves on its own and `page` is only read while drawing, so an idle screen costs nothing.
+ */
 @Composable
-fun SceneBackground(page: Float, modifier: Modifier = Modifier) {
+fun SceneBackground(page: () -> Float = { 1f }, modifier: Modifier = Modifier) {
     if (!MwStyle.isClassic) { StyleScene(page, modifier); return }
-    val paused = LocalScenePaused.current
-    val t by rememberInfiniteTransition(label = "aurora").animateFloat(
-        0f, (2 * PI).toFloat(),
-        infiniteRepeatable(tween(36000, easing = LinearEasing), RepeatMode.Restart), label = "t",
-    )
     Canvas(modifier.fillMaxSize()) {
-        val t = if (paused) 1.2f else t
+        val p = page()
+        val t = 1.2f + p * 0.5f
         drawRect(MW.Bg, topLeft = Offset(-100f, -100f), size = Size(size.width + 200f, size.height + 200f))
         val sc = size.width / 390f
         val h = size.height / sc
         val k = maxOf(1f, h / 844f)
-        val shift = page * 195f
+        val shift = p * 195f
         blobsFor(MwTheme.palette).forEach { b ->
             val cx = (b.x + sin(t + b.ph) * b.dx - shift) * sc
-            val cy = (b.y * k + cos(t * 1.0f + b.ph * 1.3f) * b.dy) * sc
+            val cy = (b.y * k + cos(t + b.ph * 1.3f) * b.dy) * sc
             glow(cx, cy, b.r * sc * k.coerceAtMost(1.3f), b.c, b.a)
         }
         // a gentle darkening at the bottom keeps the dock and text readable

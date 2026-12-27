@@ -113,7 +113,8 @@ object LI : KSerializer<Int> {
     @Serializable(with = LD::class) val amount: Double = 0.0,
 )
 
-@Serializable data class DebtPay(val date: String = "", @Serializable(with = LD::class) val amount: Double = 0.0)
+/** `rec` = the record this payment was booked as ("" for payments made before records were linked) */
+@Serializable data class DebtPay(val date: String = "", @Serializable(with = LD::class) val amount: Double = 0.0, val rec: String = "")
 
 @Serializable data class Debt(
     val id: String = "",
@@ -135,6 +136,10 @@ object LI : KSerializer<Int> {
     val cat: String = "",
     val acct: String = "",
     val paid: List<String> = emptyList(),
+    /** the day the bill was added, so it is not "overdue" for days before it existed */
+    val since: String = "",
+    /** month key -> id of the record that paid it */
+    val paidBy: Map<String, String> = emptyMap(),
 )
 
 @Serializable data class PayCfg(

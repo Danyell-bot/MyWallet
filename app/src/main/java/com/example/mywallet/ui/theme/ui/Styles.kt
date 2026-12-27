@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,7 +54,6 @@ import com.example.mywallet.R
 import com.example.mywallet.data.AppState
 import com.example.mywallet.data.Store
 import kotlinx.serialization.json.JsonPrimitive
-import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
@@ -63,12 +61,13 @@ import kotlin.math.sin
 /**
  * UI THEMES (the whole look: shapes, borders, shadows, font, background art).
  * Separate from Palettes: a palette only changes colours, a theme changes how everything is built.
- * mode: 0 normal rounded, 1 slanted cuts, 2 pixel steps, 3 flat and minimal
+ * mode: 0 normal rounded, 1 slanted cuts, 2 pixel steps, 3 flat and minimal, 4 almost square
  */
 class UiStyle(val id: String, val name: String, val blurb: String, val mode: Int, val fontScale: Float = 1f, val italic: Boolean = false)
 
 val UI_STYLES: List<UiStyle> = listOf(
     UiStyle("classic", "Classic", "The original frosted glass look", 0),
+    UiStyle("paper", "Paper", "Light and calm, like a ledger page", 0),
     UiStyle("phantom", "Phantom", "Bold red and black, sharp slanted panels", 1, 1f, true),
     UiStyle("cat", "Cozy cat", "Warm, soft and round, with little paws", 0, 1f),
     UiStyle("pixel", "Retro pixel", "Chunky blocks, hard shadows, pixel icons", 2, 1f),
@@ -91,18 +90,20 @@ object MwStyle {
     }
 
     val isClassic: Boolean get() = cur.id == "classic"
+    /** dark text on a light page */
+    val light: Boolean get() = cur.id == "paper"
 
     // colours used while the palette is Default (a chosen palette always wins)
-    val bg: Color? get() = when (cur.id) { "phantom" -> Color(0xFF0B0B10); "cat" -> Color(0xFF171214); "pixel" -> Color(0xFF0F1424); "minimal" -> Color(0xFF0C0C0E); "terminal" -> Color(0xFF040804); "neon" -> Color(0xFF0A0614); else -> null }
-    val accent: Color? get() = when (cur.id) { "phantom" -> Color(0xFFE8101F); "cat" -> Color(0xFFEE9444); "pixel" -> Color(0xFFFBBF3A); "minimal" -> Color(0xFFE9E9EC); "terminal" -> Color(0xFF39FF7A); "neon" -> Color(0xFFFF2BD6); else -> null }
-    val mint: Color? get() = when (cur.id) { "phantom" -> Color(0xFF3FD8FF); "cat" -> Color(0xFF7ADBB5); "pixel" -> Color(0xFF45D777); "minimal" -> Color(0xFFB9BAC2); "terminal" -> Color(0xFF9CFFBC); "neon" -> Color(0xFF2BE4FF); else -> null }
-    val tint: Color? get() = when (cur.id) { "phantom" -> Color(0xFF9E0B16); "cat" -> Color(0xFF5A3A2A); "pixel" -> Color(0xFF2E3B66); "minimal" -> Color(0xFF3A3A40); "terminal" -> Color(0xFF0E3A1C); "neon" -> Color(0xFF5A1050); else -> null }
+    val bg: Color? get() = when (cur.id) { "paper" -> Color(0xFFF4EEE2); "phantom" -> Color(0xFF0B0B10); "cat" -> Color(0xFF171214); "pixel" -> Color(0xFF0F1424); "minimal" -> Color(0xFF0C0C0E); "terminal" -> Color(0xFF040804); "neon" -> Color(0xFF0A0614); else -> null }
+    val accent: Color? get() = when (cur.id) { "paper" -> Color(0xFF0F7A5C); "phantom" -> Color(0xFFE8101F); "cat" -> Color(0xFFEE9444); "pixel" -> Color(0xFFFBBF3A); "minimal" -> Color(0xFFE9E9EC); "terminal" -> Color(0xFF39FF7A); "neon" -> Color(0xFFFF2BD6); else -> null }
+    val mint: Color? get() = when (cur.id) { "paper" -> Color(0xFF0B6149); "phantom" -> Color(0xFF3FD8FF); "cat" -> Color(0xFF7ADBB5); "pixel" -> Color(0xFF45D777); "minimal" -> Color(0xFFB9BAC2); "terminal" -> Color(0xFF9CFFBC); "neon" -> Color(0xFF2BE4FF); else -> null }
+    val tint: Color? get() = when (cur.id) { "paper" -> Color(0xFF5FB79A); "phantom" -> Color(0xFF9E0B16); "cat" -> Color(0xFF5A3A2A); "pixel" -> Color(0xFF2E3B66); "minimal" -> Color(0xFF3A3A40); "terminal" -> Color(0xFF0E3A1C); "neon" -> Color(0xFF5A1050); else -> null }
 
     val font: FontFamily? get() = when (cur.id) { "pixel" -> PixelFont; "cat" -> RoundFont; "terminal" -> FontFamily.Monospace; else -> null }
 
-    val fill: Color get() = when (cur.id) { "phantom" -> Color(0xFF111118).copy(alpha = 0.96f); "cat" -> Color(0xFF241D21).copy(alpha = 0.94f); "pixel" -> Color(0xFF1C2340).copy(alpha = 0.97f); "terminal" -> Color(0xFF081008).copy(alpha = 0.96f); "neon" -> Color(0xFF150B24).copy(alpha = 0.92f); else -> Color.White.copy(alpha = 0.05f) }
-    val fillDark: Color get() = when (cur.id) { "phantom" -> Color(0xFF08080C); "cat" -> Color(0xFF1A1417); "pixel" -> Color(0xFF141A30); "terminal" -> Color(0xFF050A05); "neon" -> Color(0xFF0E0719); else -> Color(0xFF111114) }
-    val borderColor: Color get() = when (cur.id) { "phantom" -> Color.White.copy(alpha = 0.9f); "cat" -> MW.Accent.copy(alpha = 0.28f); "pixel" -> Color(0xFF4A5A94); "terminal" -> MW.Accent.copy(alpha = 0.6f); "neon" -> MW.Mint.copy(alpha = 0.7f); else -> Color.White.copy(alpha = 0.10f) }
+    val fill: Color get() = when (cur.id) { "paper" -> MW.Card.copy(alpha = 0.9f); "phantom" -> Color(0xFF111118).copy(alpha = 0.96f); "cat" -> Color(0xFF241D21).copy(alpha = 0.94f); "pixel" -> Color(0xFF1C2340).copy(alpha = 0.97f); "terminal" -> Color(0xFF081008).copy(alpha = 0.96f); "neon" -> Color(0xFF150B24).copy(alpha = 0.92f); else -> MW.Ink.copy(alpha = 0.05f) }
+    val fillDark: Color get() = when (cur.id) { "paper" -> MW.Card; "phantom" -> Color(0xFF08080C); "cat" -> Color(0xFF1A1417); "pixel" -> Color(0xFF141A30); "terminal" -> Color(0xFF050A05); "neon" -> Color(0xFF0E0719); else -> Color(0xFF111114) }
+    val borderColor: Color get() = when (cur.id) { "phantom" -> MW.Ink.copy(alpha = 0.9f); "cat" -> MW.Accent.copy(alpha = 0.28f); "pixel" -> Color(0xFF4A5A94); "terminal" -> MW.Accent.copy(alpha = 0.6f); "neon" -> MW.Mint.copy(alpha = 0.7f); else -> MW.Ink.copy(alpha = 0.12f) }
     val borderWidth: Dp get() = when (cur.id) { "phantom" -> 2.dp; "pixel" -> 2.dp; "neon" -> 1.5.dp; else -> 1.dp }
     val shadowColor: Color? get() = when (cur.id) { "phantom" -> MW.Accent; "pixel" -> Color.Black.copy(alpha = 0.55f); "neon" -> MW.Accent.copy(alpha = 0.45f); else -> null }
     val shadowOffset: Dp get() = when (cur.id) { "phantom" -> 3.dp; "pixel" -> 4.dp; "neon" -> 2.dp; else -> 0.dp }
@@ -266,35 +267,41 @@ private fun Modifier.catEars(): Modifier = this.drawBehind {
 private fun pr(i: Int, k: Int): Float { val v = sin(i * 12.9898 + k * 78.233) * 43758.5453; return (v - floor(v)).toFloat() }
 
 @Composable
-fun StyleScene(page: Float, modifier: Modifier = Modifier) {
+fun StyleScene(page: () -> Float, modifier: Modifier = Modifier) {
     val id = MwStyle.cur.id
     val bg = MW.Bg; val ac = MW.Accent
     Canvas(modifier.fillMaxSize()) {
         drawRect(bg, topLeft = Offset(-100f, -100f), size = Size(size.width + 200f, size.height + 200f))
         val w = size.width; val h = size.height; val d = density
-        val sx = -page * 40f * d
+        val sx = -page() * 40f * d
         when (id) {
+            "paper" -> {
+                drawCircle(Brush.radialGradient(listOf(ac.copy(alpha = 0.10f), Color.Transparent), Offset(w * 0.9f + sx, 0f), w), w, Offset(w * 0.9f + sx, 0f))
+                var y = 96f * d
+                while (y < h) { drawRect(MW.Sky.copy(alpha = 0.10f), Offset(0f, y), Size(w, d)); y += 32f * d }
+                drawRect(MW.Danger.copy(alpha = 0.16f), Offset(11f * d, 0f), Size(d, h))   // the ledger's margin line
+            }
             "phantom" -> {
                 val p = Path().apply { moveTo(w * 0.28f + sx, 0f); lineTo(w + 200f, 0f); lineTo(w + 200f, h * 0.2f); lineTo(w * 0.5f + sx, h * 0.075f); close() }
                 drawPath(p, ac.copy(alpha = 0.92f))
                 val p2 = Path().apply { moveTo(w * 0.06f + sx, 0f); lineTo(w * 0.34f + sx, 0f); lineTo(w * 0.16f + sx, h * 0.05f); close() }
-                drawPath(p2, Color.White.copy(alpha = 0.08f))
+                drawPath(p2, MW.Ink.copy(alpha = 0.08f))
                 val p3 = Path().apply { moveTo(-200f, h * 0.9f); lineTo(w * 0.62f + sx, h + 10f); lineTo(-200f, h + 10f); close() }
                 drawPath(p3, ac.copy(alpha = 0.55f))
                 val p4 = Path().apply { moveTo(w * 0.7f + sx, h + 10f); lineTo(w + 200f, h * 0.86f); lineTo(w + 200f, h + 10f); close() }
-                drawPath(p4, Color.White.copy(alpha = 0.06f))
+                drawPath(p4, MW.Ink.copy(alpha = 0.06f))
             }
             "cat" -> {
                 drawCircle(Brush.radialGradient(listOf(ac.copy(alpha = 0.16f), Color.Transparent), Offset(w * 0.2f + sx, h * 0.12f), w * 0.8f), w * 0.8f, Offset(w * 0.2f + sx, h * 0.12f))
                 drawCircle(Brush.radialGradient(listOf(MW.Mint.copy(alpha = 0.08f), Color.Transparent), Offset(w * 0.9f + sx, h * 0.8f), w * 0.7f), w * 0.7f, Offset(w * 0.9f + sx, h * 0.8f))
-                for (i in 0 until 9) paw(Offset((pr(i, 1) * 1.2f - 0.1f) * w + sx * 0.6f, pr(i, 2) * h), (16f + 14f * pr(i, 3)) * d, (pr(i, 4) - 0.5f) * 50f, Color.White.copy(alpha = 0.045f))
+                for (i in 0 until 9) paw(Offset((pr(i, 1) * 1.2f - 0.1f) * w + sx * 0.6f, pr(i, 2) * h), (16f + 14f * pr(i, 3)) * d, (pr(i, 4) - 0.5f) * 50f, MW.Ink.copy(alpha = 0.045f))
             }
             "pixel" -> {
                 var x = 0f
-                while (x < w) { drawRect(Color.White.copy(alpha = 0.012f), Offset(x, 0f), Size(2f * d, h)); x += 28f * d }
+                while (x < w) { drawRect(MW.Ink.copy(alpha = 0.012f), Offset(x, 0f), Size(2f * d, h)); x += 28f * d }
                 for (i in 0 until 10) {
                     val s = (3f + 3f * floor(pr(i, 3) * 2f)) * d
-                    drawRect((if (i % 3 == 0) ac else Color.White).copy(alpha = 0.08f + 0.06f * pr(i, 4)), Offset(floor(pr(i, 1) * w / (4f * d)) * 4f * d + sx * 0.3f, floor(pr(i, 2) * h / (4f * d)) * 4f * d), Size(s, s))
+                    drawRect((if (i % 3 == 0) ac else MW.Ink).copy(alpha = 0.08f + 0.06f * pr(i, 4)), Offset(floor(pr(i, 1) * w / (4f * d)) * 4f * d + sx * 0.3f, floor(pr(i, 2) * h / (4f * d)) * 4f * d), Size(s, s))
                 }
             }
             "terminal" -> {
@@ -310,7 +317,7 @@ fun StyleScene(page: Float, modifier: Modifier = Modifier) {
                 while (k <= 8) { val y = gy + (h - gy) * (k * k / 64f); drawRect(MW.Mint.copy(alpha = 0.07f), Offset(0f, y), Size(w, 1.2f * d)); k++ }
                 for (i in -6..6) drawLine(MW.Mint.copy(alpha = 0.06f), Offset(w / 2f + i * 14f * d, gy), Offset(w / 2f + i * 70f * d, h), 1.2f * d)
             }
-            else -> drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.035f), Color.Transparent), 0f, h * 0.4f))
+            else -> drawRect(Brush.verticalGradient(listOf(MW.Ink.copy(alpha = 0.035f), Color.Transparent), 0f, h * 0.4f))
         }
         drawRect(Brush.verticalGradient(listOf(Color.Transparent, bg.copy(alpha = 0.5f)), startY = h * 0.6f, endY = h))
     }
@@ -333,14 +340,14 @@ fun UiThemePicker(s: AppState, store: Store) {
         UI_STYLES.forEach { st ->
             val on = sel == st.id
             Column(
-                Modifier.width(150.dp).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.07f))
-                    .border(if (on) BorderStroke(2.dp, MW.Accent) else BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)), RoundedCornerShape(18.dp))
+                Modifier.width(150.dp).clip(RoundedCornerShape(18.dp)).background(MW.Ink.copy(alpha = 0.07f))
+                    .border(if (on) BorderStroke(2.dp, MW.Accent) else BorderStroke(1.dp, MW.Ink.copy(alpha = 0.14f)), RoundedCornerShape(18.dp))
                     .clickable { store.updateSettings(mapOf("uiTheme" to JsonPrimitive(st.id))) }.padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 StylePreview(st)
-                Text(st.name, maxLines = 1, style = MwTs(color = Color.White, fontSize = 13.5.sp, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Bold))
-                Text(st.blurb, maxLines = 2, style = MwTs(color = Color.White.copy(alpha = 0.7f), fontSize = 11.5.sp, lineHeight = 14.sp))
+                Text(st.name, maxLines = 1, style = MwTs(color = MW.Ink, fontSize = 13.5.sp, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Bold))
+                Text(st.blurb, maxLines = 2, style = MwTs(color = MW.Ink.copy(alpha = 0.7f), fontSize = 11.5.sp, lineHeight = 14.sp))
             }
         }
     }
@@ -350,8 +357,8 @@ fun UiThemePicker(s: AppState, store: Store) {
             (listOf<Coat?>(null) + COATS).forEach { c ->
                 val on = (c?.id ?: "mixed") == s.settings.catCoat
                 Column(
-                    Modifier.width(92.dp).clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.07f))
-                        .border(if (on) BorderStroke(2.dp, MW.Accent) else BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)), RoundedCornerShape(16.dp))
+                    Modifier.width(92.dp).clip(RoundedCornerShape(16.dp)).background(MW.Ink.copy(alpha = 0.07f))
+                        .border(if (on) BorderStroke(2.dp, MW.Accent) else BorderStroke(1.dp, MW.Ink.copy(alpha = 0.14f)), RoundedCornerShape(16.dp))
                         .clickable { store.updateSettings(mapOf("catCoat" to JsonPrimitive(c?.id ?: "mixed"))) }.padding(8.dp),
                     horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -365,7 +372,7 @@ fun UiThemePicker(s: AppState, store: Store) {
                         }
                         drawRect(Color(0xFF241D21), Offset(0f, size.height - 4f * d), Size(size.width, 4f * d))
                     }
-                    Text(c?.name ?: "Mixed", maxLines = 1, style = MwTs(color = Color.White, fontSize = 11.5.sp, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.SemiBold))
+                    Text(c?.name ?: "Mixed", maxLines = 1, style = MwTs(color = MW.Ink, fontSize = 11.5.sp, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.SemiBold))
                 }
             }
         }
@@ -378,7 +385,8 @@ private fun StylePreview(st: UiStyle) {
     Canvas(Modifier.fillMaxWidth().height(70.dp).clip(RoundedCornerShape(12.dp))) {
         val w = size.width; val h = size.height; val d = density
         val (bg, card, line, ac) = when (st.id) {
-            "phantom" -> listOf(Color(0xFF0B0B10), Color(0xFF111118), Color.White, Color(0xFFE8101F))
+            "paper" -> listOf(Color(0xFFF4EEE2), Color(0xFFFDFBF7), Color(0xFFD9D0BE), Color(0xFF0F7A5C))
+            "phantom" -> listOf(Color(0xFF0B0B10), Color(0xFF111118), MW.Ink, Color(0xFFE8101F))
             "cat" -> listOf(Color(0xFF171214), Color(0xFF241D21), Color(0xFF5A3F2E), Color(0xFFEE9444))
             "pixel" -> listOf(Color(0xFF0F1424), Color(0xFF1C2340), Color(0xFF05070F), Color(0xFFFBBF3A))
             "minimal" -> listOf(Color(0xFF0C0C0E), Color(0xFF17171A), Color(0xFF2A2A2E), Color(0xFFE9E9EC))
@@ -402,6 +410,6 @@ private fun StylePreview(st: UiStyle) {
         drawPath(shape, card)
         drawPath(shape, line, style = androidx.compose.ui.graphics.drawscope.Stroke((if (st.id == "phantom" || st.id == "pixel" || st.id == "neon") 2f else 1f) * d))
         drawRect(ac, Offset(x0 + 10f * d, y0 + 10f * d), Size(cw * 0.4f, 5f * d))
-        drawRect(Color.White.copy(alpha = 0.5f), Offset(x0 + 10f * d, y0 + 22f * d), Size(cw * 0.65f, 4f * d))
+        drawRect((if (st.id == "paper") Color.Black else Color.White).copy(alpha = 0.5f), Offset(x0 + 10f * d, y0 + 22f * d), Size(cw * 0.65f, 4f * d))
     }
 }

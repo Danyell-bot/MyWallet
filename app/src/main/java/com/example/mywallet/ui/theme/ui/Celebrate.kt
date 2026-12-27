@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,7 +33,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,7 +42,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.cos
-import kotlin.math.pow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
@@ -52,7 +49,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
 import kotlin.math.abs
 import kotlin.math.floor
@@ -90,6 +86,7 @@ private fun RollDigit(old: Char, new: Char, p: Float, tint: Color = Color(0xFFFF
  */
 @Composable
 fun StreakCelebration(from: Int, to: Int, onDone: () -> Unit) {
+    BarIcons(false)
     val ctx = LocalContext.current
     val tier = flameTier(to)
     val len = maxOf(from.toString().length, to.toString().length)
@@ -126,7 +123,7 @@ fun StreakCelebration(from: Int, to: Int, onDone: () -> Unit) {
 
     Box(
         Modifier.fillMaxSize().graphicsLayer { alpha = out.value }
-            .background(MW.Bg.copy(alpha = 0.9f * scrim.value))
+            .background(MW.Night.copy(alpha = 0.9f * scrim.value))
             .clickable(remember { MutableInteractionSource() }, null) { closing = true },
         contentAlignment = Alignment.Center,
     ) {
@@ -171,6 +168,7 @@ fun StreakCelebration(from: Int, to: Int, onDone: () -> Unit) {
  */
 @Composable
 fun StreakWarning(streak: Int, missedYesterday: Boolean, onLog: () -> Unit, onDone: () -> Unit) {
+    BarIcons(false)
     val ctx = LocalContext.current
     val tier = flameTier(streak)
     val scrim = remember { Animatable(0f) }
@@ -195,7 +193,7 @@ fun StreakWarning(streak: Int, missedYesterday: Boolean, onLog: () -> Unit, onDo
 
     Box(
         Modifier.fillMaxSize().graphicsLayer { alpha = out.value }
-            .background(MW.Bg.copy(alpha = 0.9f * scrim.value))
+            .background(MW.Night.copy(alpha = 0.9f * scrim.value))
             .clickable(remember { MutableInteractionSource() }, null) { closing = true },
         contentAlignment = Alignment.Center,
     ) {
@@ -232,7 +230,7 @@ fun StreakWarning(streak: Int, missedYesterday: Boolean, onLog: () -> Unit, onDo
             )
             Spacer(Modifier.height(22.dp))
             Box(
-                Modifier.clip(MwShape(99.dp)).background(Brush.linearGradient(listOf(MW.Mint, MW.Accent)))
+                Modifier.clip(MwShape(99.dp)).background(MW.Btn)
                     .clickable(remember { MutableInteractionSource() }, null) { onLog() }.padding(horizontal = 28.dp, vertical = 13.dp),
             ) { Text("Log something now", style = MwTs(color = MW.OnAccent, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)) }
             Spacer(Modifier.height(10.dp))
@@ -429,6 +427,7 @@ private fun DrawScope.rainFx(t: Float) {
 /** kind: 0 water, 1 sand, 2 wind, 3 rain */
 @Composable
 fun StreakEnded(streak: Int, kind: Int, onLog: () -> Unit, onDone: () -> Unit) {
+    BarIcons(false)
     val ctx = LocalContext.current
     val tier = flameTier(streak)
     val scrim = remember { Animatable(0f) }
@@ -470,7 +469,7 @@ fun StreakEnded(streak: Int, kind: Int, onLog: () -> Unit, onDone: () -> Unit) {
 
     Box(
         Modifier.fillMaxSize().graphicsLayer { alpha = out.value }
-            .background(MW.Bg.copy(alpha = 0.93f * scrim.value))
+            .background(MW.Night.copy(alpha = 0.93f * scrim.value))
             .clickable(remember { MutableInteractionSource() }, null) { if (pop.value > 0.6f) closing = true },
         contentAlignment = Alignment.Center,
     ) {
@@ -523,7 +522,7 @@ fun StreakEnded(streak: Int, kind: Int, onLog: () -> Unit, onDone: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(
-                    Modifier.clip(MwShape(99.dp)).background(Brush.linearGradient(listOf(MW.Mint, MW.Accent)))
+                    Modifier.clip(MwShape(99.dp)).background(MW.Btn)
                         .clickable(remember { MutableInteractionSource() }, null) { if (pop.value > 0.6f) onLog() }.padding(horizontal = 32.dp, vertical = 15.dp),
                 ) { Text("Start a new streak", style = MwTs(color = MW.OnAccent, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)) }
                 Spacer(Modifier.height(6.dp))
